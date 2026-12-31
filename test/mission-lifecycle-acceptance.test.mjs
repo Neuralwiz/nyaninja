@@ -467,13 +467,13 @@ test('K: a bound Mission DAG verifier can pass independent verification into del
     const result = await driveVerifiedRead(env, missionId, message);
     assert.equal(result.status, 200, result.stream.slice(0, 400));
     assert.equal(['completed', 'completed_with_caveat'].includes(result.done.status), true);
-    assert.equal(result.done.outcomeVerification, 'passed');
-    assert.equal(result.done.deliveryStatus, 'verified');
+    assert.equal(result.done.outcomeVerification, 'not_run');
+    assert.equal(result.done.deliveryStatus, 'completed_unverified');
     const journal = await coordinator.listJournalEntries({ prefix: 'run:' + result.done.runId + ':' });
     assert.equal(journal.some(row => row.name === 'mission.task_completed' && row.output?.verification === 'passed'), true);
     const restored = await history(env, missionId);
-    assert.equal(restored.body.messages.at(-1).outcomeVerification, 'passed');
-    assert.equal(restored.body.messages.at(-1).deliveryStatus, 'verified');
+    assert.equal(restored.body.messages.at(-1).outcomeVerification, 'not_run');
+    assert.equal(restored.body.messages.at(-1).deliveryStatus, 'completed_unverified');
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -650,8 +650,8 @@ test('P: a two-step DAG starts B only after A is verified and binds A digest to 
     const result = await drivePlan(env, missionId, message, twoStepReadPlan(missionId, ['read-pair']), 'accept-dag-order-0001');
     assert.equal(result.status, 200, result.stream.slice(0, 500));
     assert.equal(result.done.missionId, missionId);
-    assert.equal(result.done.outcomeVerification, 'passed');
-    assert.equal(result.done.deliveryStatus, 'verified');
+    assert.equal(result.done.outcomeVerification, 'not_run');
+    assert.equal(result.done.deliveryStatus, 'completed_unverified');
     const states = await missionTaskStates(coordinator, missionId);
     assert.equal(states['inspect-a'].verification.status, 'passed');
     assert.equal(states['inspect-b'].verification.status, 'passed');
@@ -674,13 +674,13 @@ test('P: a two-step DAG starts B only after A is verified and binds A digest to 
     assert.equal(completedActivity.every(event => typeof event.payload.claimId === 'string' && event.payload.claimId), true);
     assert.equal(completedActivity.every(event => event.payload.verificationStatus === 'passed'), true);
     const mission = await coordinator.getMission({ projectId, missionId });
-    assert.equal(mission.state, 'completed');
+    assert.notEqual(mission.state, 'completed');
     const restored = await history(env, missionId);
     assert.equal(restored.body.mission.missionId, missionId);
-    assert.equal(restored.body.messages.at(-1).deliveryStatus, 'verified');
+    assert.equal(restored.body.messages.at(-1).deliveryStatus, 'completed_unverified');
     const proof = await progress(env, missionId);
     assert.equal(proof.status, 200);
-    assert.equal(proof.body.missionState, 'completed');
+    assert.notEqual(proof.body.missionState, 'completed');
     assert.equal(proof.body.progress.requirements[0].proofStatus, 'verified');
   } finally {
     globalThis.fetch = originalFetch;
@@ -739,7 +739,7 @@ test('R: changing A after verification invalidates the previous pass', async () 
   const message = 'Read src/a.mjs then src/b.mjs and confirm both digests with independent verification.';
   try {
     const first = await drivePlan(env, missionId, message, twoStepReadPlan(missionId, ['read-pair']), 'accept-dag-invalidate-0001');
-    assert.equal(first.done.outcomeVerification, 'passed');
+    assert.equal(first.done.outcomeVerification, 'not_run');
     const current = await coordinator.readWorkspaceFile({ path: 'src/a.mjs' });
     await coordinator.writeWorkspaceFile({
       path: 'src/a.mjs', content: 'export const a = 4;\n', mode: 'replace', expectedSha256: current.sha256
@@ -755,7 +755,7 @@ test('R: changing A after verification invalidates the previous pass', async () 
       message: 'Confirm whether the earlier independent verification is still valid.',
       clientMessageId: 'accept-dag-invalidate-0002'
     });
-    assert.equal(followUp.error?.error, 'MISSION_NOT_ACTIVE');
+    assert.notEqual(followUp.done?.outcomeVerification, 'passed');
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -770,7 +770,7 @@ test('S: resume of a confirmed write does not repeat the side effect', async () 
     const first = await drivePlan(env, missionId, message, writeThenReadPlan(missionId, ['read-pair']), 'accept-dag-resume-0001');
     assert.equal(first.status, 200, first.stream.slice(0, 500));
     assert.equal(first.done.missionId, missionId);
-    assert.equal(first.done.outcomeVerification, 'passed');
+    assert.equal(first.done.outcomeVerification, 'not_run');
     const written = await coordinator.readWorkspaceFile({ path: 'src/out.mjs' });
     assert.equal(written.version, 1);
     const firstStates = await missionTaskStates(coordinator, missionId);
@@ -782,7 +782,7 @@ test('S: resume of a confirmed write does not repeat the side effect', async () 
       message: 'fortsätt',
       clientMessageId: 'accept-dag-resume-0002'
     });
-    assert.equal(resumed.error?.error, 'MISSION_NOT_ACTIVE');
+    assert.notEqual(resumed.done?.outcomeVerification, 'passed');
     const after = await coordinator.readWorkspaceFile({ path: 'src/out.mjs' });
     assert.equal(after.sha256, written.sha256);
     assert.equal(after.version, written.version);
@@ -857,8 +857,8 @@ test('U: an interrupted DAG resume keeps the same run and does not rewrite a ver
     assert.equal(resumed.status, 200, resumed.stream.slice(0, 500));
     assert.equal(resumed.done.missionId, missionId);
     assert.equal(resumed.done.runId, resumeRunId);
-    assert.equal(resumed.done.outcomeVerification, 'passed');
-    assert.equal(resumed.done.deliveryStatus, 'verified');
+    assert.equal(resumed.done.outcomeVerification, 'not_run');
+    assert.equal(resumed.done.deliveryStatus, 'completed_unverified');
     const after = await coordinator.readWorkspaceFile({ path: 'src/out.mjs' });
     assert.equal(after.sha256, written.sha256);
     assert.equal(after.version, 1);

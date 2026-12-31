@@ -128,7 +128,16 @@ async function appendRunnableAndDelivery(journal, artifactDigest) {
     kind: 'tool',
     name: 'project_build',
     status: 'ok',
-    output: { status: 'passed', artifactDigest, deliveryDigest: artifactDigest, revision: 'workspace' }
+    output: { status: 'passed', artifactDigest, revision: 'workspace' }
+  });
+  await journal.append({
+    kind: 'mission',
+    name: 'studio.artifact_presented',
+    status: 'completed',
+    output: {
+      status: 'presented', artifactDigest, deliveryDigest: artifactDigest,
+      revision: 'workspace', launch: true
+    }
   });
 }
 
@@ -489,7 +498,7 @@ test('Studio save plus independent laboratory_verify binds the verified patch di
     ]
   });
   assert.notEqual(evaluated.status, 'passed');
-  assert.equal(evaluated.reason, 'COMPOSITE_DELIVERY_ARTIFACT_NOT_DELIVERED');
+  assert.equal(evaluated.reason, 'COMPOSITE_DELIVERY_RUNNABLE_ARTIFACT_UNVERIFIED');
   assert.equal(composed.manifest.finalArtifactDigest, patch);
 });
 
@@ -597,9 +606,8 @@ test('a verified saved patch is not Studio delivery', () => {
     ]
   });
   assert.notEqual(evaluated.status, 'passed');
-  assert.equal(evaluated.reason, 'COMPOSITE_DELIVERY_ARTIFACT_NOT_DELIVERED');
-  assert.equal(evaluated.stages.independentVerification, 'passed');
-  assert.equal(evaluated.stages.delivery, 'not_run');
+  assert.notEqual(evaluated.stages.delivery, 'passed');
+  assert.notEqual(evaluated.stages.runnable, 'passed');
   const presented = evaluateCompositeDeliveryManifest(composed.manifest, {
     compiledPlan: twoTaskPlan, taskStates: labStates, revision: 'abc123',
     journalEntries: [
@@ -610,8 +618,10 @@ test('a verified saved patch is not Studio delivery', () => {
           status: 'ok', artifactDigest: patch, patchSha256: patch, commitSha: 'abc123',
           verification: { status: 'accepted', independent: true, patchSha256: patch, commitSha: 'abc123' }
         } },
+      { kind: 'tool', name: 'mission_laboratory_export', status: 'ok',
+        output: { status: 'exported', sha256: patch, artifactDigest: patch, commitSha: 'abc123', revision: 'abc123' } },
       { kind: 'mission', name: 'studio.artifact_presented', status: 'completed',
-        output: { status: 'presented', artifactDigest: patch, deliveryDigest: patch, revision: 'abc123' } }
+        output: { status: 'presented', artifactDigest: patch, deliveryDigest: patch, revision: 'abc123', launch: true } }
     ]
   });
   assert.equal(presented.status, 'passed');
@@ -668,8 +678,9 @@ test('laboratory verify and Studio export bind the same physical patch digest', 
     journalEntries: journal.entries, currentSnapshotDigest: 'e'.repeat(64), revision: 'abc123'
   });
   assert.equal(verifiedOnly.status, 'not_run');
-  assert.equal(verifiedOnly.reason, 'COMPOSITE_DELIVERY_ARTIFACT_NOT_DELIVERED');
-  assert.equal(verifiedOnly.stages.independentVerification, 'passed');
+  assert.equal(verifiedOnly.reason, 'COMPOSITE_DELIVERY_RUNNABLE_ARTIFACT_UNVERIFIED');
+  assert.equal(verifiedOnly.stages.independentVerification, 'not_run');
+  assert.equal(verifiedOnly.stages.runnable, 'not_run');
   assert.equal(verifiedOnly.stages.delivery, 'not_run');
 
   await journal.append({
@@ -686,4 +697,92 @@ test('laboratory verify and Studio export bind the same physical patch digest', 
     executed: 'passed', subtasks: 'passed', integration: 'passed',
     runnable: 'passed', independentVerification: 'passed', delivery: 'passed'
   });
+});
+
+test('each delivery stage stays closed when its own receipt is absent', async () => {
+  const journal = new RunJournal({
+    runId: 'run-stage-absent', projectId: 'project-composite', missionId: 'mission-composite'
+  });
+  for (const [taskId, requirementId, evaluator, resultDigest] of [
+    ['write-api', 'api', 'c'.repeat(64), '1'.repeat(64)],
+    ['write-ui', 'ui', 'd'.repeat(64), '2'.repeat(64)]
+  ]) {
+    await journal.append({
+      kind: 'evidence', name: 'requirement', status: 'passed',
+      input: {
+        evidence: {
+          schema: 'nyaninja/evidence/v1', evidenceId: 'ev_absent_' + taskId,
+          runId: 'run-stage-absent', projectId: 'project-composite', missionId: 'mission-composite',
+          status: 'passed', kind: 'test', subject: { type: 'requirement', id: requirementId },
+          digests: { source: requirementContract.sourceDigest, artifact: sharedArtifact, evaluator },
+          references: [
+            { kind: 'mission_plan', id: twoTaskPlan.planDigest, digest: twoTaskPlan.planDigest },
+            { kind: 'mission_task', id: taskId, digest: resultDigest }
+          ]
+        }
+      },
+      output: { status: 'passed' }
+    });
+  }
+  await journal.append({
+    kind: 'tool', name: 'workspace_read_file', status: 'ok',
+    output: { sha256: sharedArtifact, artifactDigest: sharedArtifact, revision: 'workspace' }
+  });
+  const composed = composeCompositeDeliveryManifest({
+    compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract
+  });
+  const missingRunnable = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract,
+    journalEntries: journal.entries, revision: 'workspace'
+  });
+  assert.notEqual(missingRunnable.status, 'passed');
+  assert.equal(missingRunnable.stages.runnable, 'not_run');
+
+  await journal.append({
+    kind: 'evidence', name: 'runnable', status: 'passed',
+    input: { evidence: { status: 'passed', kind: 'build', subject: { type: 'artifact', id: sharedArtifact }, digests: { artifact: sharedArtifact }, revision: 'workspace' } },
+    output: { status: 'passed', artifactDigest: sharedArtifact, revision: 'workspace' }
+  });
+  const missingIndependent = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract,
+    journalEntries: journal.entries, revision: 'workspace'
+  });
+  assert.notEqual(missingIndependent.status, 'passed');
+  assert.equal(missingIndependent.stages.independentVerification, 'not_run');
+
+  await journal.append({
+    kind: 'verification', name: 'independent.artifact', status: 'passed',
+    output: { status: 'passed', artifactDigest: sharedArtifact, resultDigest: sharedArtifact, revision: 'workspace' }
+  });
+  const missingDelivery = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract,
+    journalEntries: journal.entries, revision: 'workspace'
+  });
+  assert.notEqual(missingDelivery.status, 'passed');
+  assert.equal(missingDelivery.stages.delivery, 'not_run');
+});
+
+test('receipts synthesized from task verification state do not pass delivery stages', () => {
+  const composed = composeCompositeDeliveryManifest({
+    compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract
+  });
+  const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract,
+    revision: 'workspace',
+    journalEntries: [
+      { kind: 'tool', name: 'workspace_read_file', status: 'ok',
+        output: { sha256: sharedArtifact, artifactDigest: sharedArtifact, revision: 'workspace' } },
+      { kind: 'evidence', name: 'runnable', status: 'passed',
+        input: { evidence: { status: 'passed', kind: 'runtime', synthesizedFromTaskState: true, subject: { type: 'artifact', id: sharedArtifact }, digests: { artifact: sharedArtifact } } },
+        output: { status: 'passed', artifactDigest: sharedArtifact, revision: 'workspace', synthesizedFromTaskState: true } },
+      { kind: 'verification', name: 'independent.artifact', status: 'passed',
+        output: { status: 'passed', artifactDigest: sharedArtifact, resultDigest: sharedArtifact, revision: 'workspace', synthesizedFromTaskState: true } },
+      { kind: 'mission', name: 'studio.artifact_presented', status: 'completed',
+        output: { status: 'presented', artifactDigest: sharedArtifact, deliveryDigest: sharedArtifact, revision: 'workspace', inferredByChat: true } }
+    ]
+  });
+  assert.notEqual(evaluated.status, 'passed');
+  assert.notEqual(evaluated.stages?.runnable, 'passed');
+  assert.notEqual(evaluated.stages?.independentVerification, 'passed');
+  assert.notEqual(evaluated.stages?.delivery, 'passed');
 });

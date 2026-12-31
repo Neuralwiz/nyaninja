@@ -407,104 +407,48 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       payload
     });
 
-  const toolNameForTask = task => {
-    const binding = bindings.find(item =>
-      item?.capabilityId === task?.capability?.id &&
-      item?.capabilityVersion === task?.capability?.version);
-    return typeof binding?.toolName === 'string' ? binding.toolName : null;
-  };
-
   const taskRevisionOf = state => {
     const value = state?.result?.commitSha ?? state?.revision ?? state?.result?.revision ?? state?.result?.workspaceRevision;
     if (Number.isSafeInteger(value) && value >= 0) return String(value);
     return typeof value === 'string' && value.trim() ? value.trim().slice(0, 64) : null;
   };
 
-  async function recordVerifiedTaskStageEvidence({ compiledPlan, taskStates, projectId, missionId }) {
-    if (!runtime.journal || typeof runtime.journal.append !== 'function') return;
-    for (const task of compiledPlan.tasks) {
-      const state = taskStates?.[task.id];
-      const artifactDigest = boundTaskArtifactDigest(state?.result);
-      const revision = taskRevisionOf(state);
-      const toolName = toolNameForTask(task);
-      if (state?.status !== 'completed' || state.verification?.status !== 'passed' ||
-          !/^[a-f0-9]{64}$/.test(artifactDigest ?? '') || !revision || !toolName) {
-        continue;
-      }
-      const alreadyTool = runtime.journal.entries.some(entry =>
-        entry?.kind === 'tool' && entry.name === toolName &&
-        (entry.output?.artifactDigest === artifactDigest || entry.output?.sha256 === artifactDigest) &&
-        taskRevisionOf({ result: entry.output, revision: entry.output?.revision }) === revision);
-      if (!alreadyTool) {
-        await runtime.journal.append({
-          kind: 'tool',
-          name: toolName,
-          status: 'ok',
-          input: {
-            taskId: task.id, planDigest: compiledPlan.planDigest, projectId, missionId,
-            ...(typeof state.result?.path === 'string' ? { path: state.result.path } : {})
-          },
-          output: {
-            ...state.result,
-            artifactDigest,
-            sha256: state.result?.sha256 ?? artifactDigest,
-            revision,
-            workspaceRevision: state.result?.workspaceRevision ?? revision
-          }
-        });
-      }
-      const alreadyRuntime = runtime.journal.entries.some(entry =>
-        entry?.kind === 'evidence' && entry.input?.evidence?.kind === 'runtime' &&
-        entry.input?.evidence?.digests?.artifact === artifactDigest &&
-        String(entry.output?.revision ?? entry.input?.evidence?.revision ?? '') === revision);
-      if (!alreadyRuntime) {
-        await runtime.journal.append({
-          kind: 'evidence',
-          name: 'runnable',
-          status: 'passed',
-          input: {
-            evidence: {
-              schema: 'nyaninja/evidence/v1',
-              evidenceId: 'ev_runtime_' + createHash('sha256').update(canonicalJson({
-                projectId, missionId, planDigest: compiledPlan.planDigest, taskId: task.id, artifactDigest, revision
-              })).digest('hex').slice(0, 40),
-              runId: runtime.runId, projectId, missionId, status: 'passed', kind: 'runtime',
-              subject: { type: 'artifact', id: artifactDigest },
-              revision,
-              digests: {
-                artifact: artifactDigest,
-                evaluator: state.verification?.evaluatorDigest ?? artifactDigest
-              }
-            }
-          },
-          output: { status: 'passed', artifactDigest, revision, verifier: state.verification?.verifier ?? null }
-        });
-      }
-      const alreadyVerified = runtime.journal.entries.some(entry =>
-        entry?.kind === 'verification' && entry.name === 'independent.artifact' &&
-        entry.output?.artifactDigest === artifactDigest &&
-        String(entry.output?.revision ?? '') === revision);
-      if (!alreadyVerified) {
-        await runtime.journal.append({
-          kind: 'verification',
-          name: 'independent.artifact',
-          status: 'passed',
-          input: {
-            artifactDigest, revision, planDigest: compiledPlan.planDigest,
-            taskId: task.id, projectId, missionId
-          },
-          output: {
-            status: 'passed',
-            resultDigest: artifactDigest,
-            artifactDigest,
-            revision,
-            verifier: state.verification?.verifier ?? 'mission-task-verifier',
-            evaluatorDigest: state.verification?.evaluatorDigest ?? null
-          }
-        });
-      }
+  const verifyTaskAndJournal = async input => {
+    const verification = await verifyTask(input);
+    if (verification?.status !== 'passed' || !runtime.journal || typeof runtime.journal.append !== 'function') {
+      return verification;
     }
-  }
+    const artifactDigest = boundTaskArtifactDigest(input?.result);
+    const revision = taskRevisionOf({ result: input?.result, revision: input?.result?.workspaceRevision });
+    if (!/^[a-f0-9]{64}$/.test(artifactDigest ?? '') || !revision) return verification;
+    const already = runtime.journal.entries.some(entry =>
+      entry?.kind === 'verification' && entry.name === 'independent.artifact' &&
+      entry.output?.artifactDigest === artifactDigest &&
+      String(entry.output?.revision ?? '') === revision &&
+      entry.output?.resultDigest === (input.resultDigest ?? artifactDigest));
+    if (!already) {
+      await runtime.journal.append({
+        kind: 'verification',
+        name: 'independent.artifact',
+        status: 'passed',
+        input: {
+          artifactDigest, revision,
+          planDigest: input.planDigest, taskId: input.task?.id ?? null,
+          projectId: input.projectId, missionId: input.missionId
+        },
+        output: {
+          status: 'passed',
+          resultDigest: artifactDigest,
+          artifactDigest,
+          revision,
+          verifier: verification.verifier ?? verification.evaluatorDigest ?? 'independent-verifier',
+          evaluatorDigest: verification.evaluatorDigest ?? null,
+          taskResultDigest: input.resultDigest ?? null
+        }
+      });
+    }
+    return verification;
+  };
 
   async function settleCompositeDelivery({
     compiledPlan, taskStates, requirementContract, projectId, missionId, completeMission = false
@@ -512,7 +456,6 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
     if (!isRecord(taskStates) || !runtime.journal || typeof runtime.journal.append !== 'function') {
       return { ok: false, reason: 'COMPOSITE_DELIVERY_CONTEXT_UNAVAILABLE' };
     }
-    await recordVerifiedTaskStageEvidence({ compiledPlan, taskStates, projectId, missionId });
     const revisionContract = resolveCompositeDeliveryRevision({
       revisionApplicability: compiledPlan?.revisionApplicability ?? requirementContract?.revisionApplicability ?? 'required',
       taskStates, compiledPlan
@@ -928,7 +871,7 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         toolRegistry: registry,
         missionToolBindings: bindings,
         authorizeTask: authorizeAndCaptureApproval,
-        verifyTask,
+        verifyTask: verifyTaskAndJournal,
         consumeApproval,
         ownerId,
         missionFence,

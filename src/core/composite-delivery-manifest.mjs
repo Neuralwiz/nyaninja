@@ -114,32 +114,30 @@ function summarizeSubtaskStages(compiledPlan, taskStates) {
   };
 }
 
+const RUNNABLE_TOOL_NAMES = new Set([
+  'project_build', 'mission_laboratory_export'
+]);
+const INDEPENDENT_VERIFIER_TOOLS = new Set([
+  'laboratory_verify', 'mission_laboratory_verify',
+  'mission_verify_workspace_read', 'mission_verify_workspace_write',
+  'mission_verify_workspace_list', 'mission_verify_workspace_edit'
+]);
+
 function journalHasRunnableArtifact(journalEntries, artifactDigest) {
   const entries = Array.isArray(journalEntries) ? journalEntries : [];
   return entries.some(entry => {
     if (!entryArtifactDigests(entry).includes(artifactDigest)) return false;
+    if (entry?.output?.synthesizedFromTaskState === true) return false;
     if (entry?.kind === 'evidence') {
       const evidence = entry.input?.evidence;
       if (evidence?.subject?.id === 'workspace-snapshot') return false;
+      if (evidence?.synthesizedFromTaskState === true) return false;
       return evidence?.status === 'passed' && RUNNABLE_EVIDENCE_KINDS.has(evidence.kind);
     }
-    if (entry?.kind === 'verification' && entry.name !== COMPOSITE_DELIVERY_VERIFICATION_NAME) {
-      if (SYNTHESIZED_VERIFIERS.has(entry.output?.verifier)) return false;
-      const statuses = [entry.status, entry.output?.status].filter(value => value != null);
-      return statuses.length > 0 && statuses.every(value => value === 'passed');
-    }
-    if (entry?.kind === 'tool' && entry.name === 'project_build' &&
+    if (entry?.kind === 'tool' && RUNNABLE_TOOL_NAMES.has(entry.name) &&
         ['ok', 'passed', 'completed'].includes(entry.status) &&
-        (entry.output?.status == null || ['ok', 'passed', 'completed', 'commands_passed'].includes(entry.output.status))) {
-      return true;
-    }
-    if (entry?.kind === 'tool' && entry.name === 'mission_laboratory_verify' &&
-        entry.status === 'ok' && entry.output?.verification === 'passed') {
-      return true;
-    }
-    if (entry?.kind === 'tool' && entry.name === 'laboratory_verify' && entry.status === 'ok' &&
-        entry.output?.verification?.independent === true &&
-        ['accepted', 'passed'].includes(entry.output.verification.status)) {
+        (entry.output?.status == null ||
+          ['ok', 'passed', 'completed', 'commands_passed', 'saved', 'exported'].includes(entry.output.status))) {
       return true;
     }
     return false;
@@ -233,19 +231,20 @@ function journalHasIndependentArtifactVerification(journalEntries, artifactDiges
   return entries.some(entry => {
     if (!entryArtifactDigests(entry).includes(artifactDigest)) return false;
     if (requiredRevision && entryRevision(entry) !== requiredRevision) return false;
-    if (entry?.kind === 'verification' && entry.name !== COMPOSITE_DELIVERY_VERIFICATION_NAME) {
+    if (entry?.output?.synthesizedFromTaskState === true) return false;
+    if (entry?.kind === 'verification' && entry.name === 'independent.artifact') {
       if (SYNTHESIZED_VERIFIERS.has(entry.output?.verifier)) return false;
       const statuses = [entry.status, entry.output?.status].filter(value => value != null);
       return statuses.length > 0 && statuses.every(value => value === 'passed');
     }
-    if (entry?.kind === 'tool' && entry.name === 'mission_laboratory_verify' &&
-        entry.status === 'ok' && entry.output?.verification === 'passed') {
-      return true;
-    }
-    if (entry?.kind === 'tool' && entry.name === 'laboratory_verify' && entry.status === 'ok' &&
-        entry.output?.verification?.independent === true &&
-        ['accepted', 'passed'].includes(entry.output.verification.status)) {
-      return true;
+    if (entry?.kind === 'tool' && INDEPENDENT_VERIFIER_TOOLS.has(entry.name) &&
+        ['ok', 'passed', 'completed'].includes(entry.status)) {
+      if (entry.name === 'mission_laboratory_verify') return entry.output?.verification === 'passed';
+      if (entry.name === 'laboratory_verify') {
+        return entry.output?.verification?.independent === true &&
+          ['accepted', 'passed'].includes(entry.output.verification.status);
+      }
+      return entry.output?.status === 'passed';
     }
     return false;
   });
@@ -265,12 +264,14 @@ function journalHasDeliveredArtifact(journalEntries, artifactDigest, revision = 
     if (delivered !== artifactDigest) return false;
     if (requiredRevision && entryRevision(entry) !== requiredRevision) return false;
     if (entry?.name === 'mission.artifact_delivered') return false;
+    if (entry?.output?.synthesizedFromTaskState === true || entry?.output?.inferredByChat === true) return false;
     if (entry?.kind === 'mission' && entry.name === 'studio.artifact_presented' &&
         ['completed', 'ok', 'presented'].includes(entry.status ?? output.status) &&
-        ['presented', 'delivered'].includes(output.status)) {
+        ['presented', 'delivered'].includes(output.status) &&
+        output.launch === true) {
       return true;
     }
-    if (entry?.kind === 'tool' && DELIVERY_TOOL_NAMES.has(entry.name) &&
+    if (entry?.kind === 'tool' && ['mission_laboratory_export', 'github_writeback_publish', 'github_writeback_verify'].includes(entry.name) &&
         ['ok', 'passed', 'completed'].includes(entry.status)) return true;
     if (entry?.kind === 'tool' && entry.status === 'ok' && output.status === 'candidate_stored') return true;
     if (output.delivery?.schema === 'nyaninja/mission-delivery-evidence/v1' &&
@@ -300,7 +301,8 @@ export function studioArtifactPresentationReceipt({
       status: 'presented',
       artifactDigest,
       deliveryDigest: artifactDigest,
-      revision: clipRevision(revision)
+      revision: clipRevision(revision),
+      launch: true
     }
   };
 }

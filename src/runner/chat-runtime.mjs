@@ -169,7 +169,7 @@ import {
 import { redactWithSecrets, scrubSecretPayload } from '../core/secret-redaction.mjs';
 import { delegatedGrantChatCapabilities, wrapDelegatedGrantCostBudget } from './delegated-agent-grant-store.mjs';
 import { composeMissionDeliveryStatus, composeMissionOutcomeVerification, findDeliveredResultDigest, missionPlanLineage } from '../core/mission-outcome-verification.mjs';
-import { journalPhysicalArtifactDigest, studioArtifactPresentationReceipt } from '../core/composite-delivery-manifest.mjs';
+import { studioArtifactPresentationReceipt } from '../core/composite-delivery-manifest.mjs';
 import {
   sourceInspectionRemainsIncomplete,
   sourceInvestigationFinishGuard
@@ -1575,6 +1575,20 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       path: activeGameArtifact.entrypoint
     }, env).catch(() => null);
     if (!grant) return null;
+    if (runtime?.journal?.append && /^[a-f0-9]{64}$/.test(activeGameArtifact.artifactDigest ?? '')) {
+      const presentation = studioArtifactPresentationReceipt({
+        artifactDigest: activeGameArtifact.artifactDigest,
+        revision: activeGameArtifact.workspaceRevision ?? null,
+        projectId: requestedProjectId,
+        missionId
+      });
+      if (presentation && !runtime.journal.entries.some(entry =>
+        entry?.name === 'studio.artifact_presented' &&
+        entry.output?.artifactDigest === activeGameArtifact.artifactDigest &&
+        entry.output?.launch === true)) {
+        await runtime.journal.append(presentation);
+      }
+    }
     await executionAgent.executeBrowserScoped({
       missionFence: currentMissionRunFence(),
       code: artifactGrantBrowserBootstrap(grant)
@@ -3652,6 +3666,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           : { status: 'not_run', reason: repairDecision.reason, reviewStatus: 'not_available' };
         const completedBuild = {
           ...result,
+          artifactDigest: artifactCapture.manifest?.artifactDigest ?? result.artifactDigest ?? null,
+          revision: snapshot.revision,
           runtimeSelection,
           assetInventoryDigest: binaryAssets.inventoryDigest,
           ...(genreGate.status === 'ready' ? { genreGate: { schema: 'nyaninja/game-design-gate-report/v1', ...genreGate } } : {}),
@@ -3718,6 +3734,30 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               promotionAuthorized: false
             };
           }
+        }
+        if (runtime?.journal?.append && /^[a-f0-9]{64}$/.test(completedBuild.artifactDigest ?? '') &&
+            (completedBuild.status === 'commands_passed' || completedBuild.status === 'passed' ||
+              browserEvidence.status === 'inspected' || browserEvidence.status === 'passed')) {
+          await runtime.journal.append({
+            kind: 'evidence',
+            name: 'runnable',
+            status: 'passed',
+            input: {
+              evidence: {
+                schema: 'nyaninja/evidence/v1',
+                status: 'passed',
+                kind: browserEvidence.status === 'inspected' || browserEvidence.status === 'passed' ? 'browser' : 'build',
+                subject: { type: 'artifact', id: completedBuild.artifactDigest },
+                revision: snapshot.revision,
+                digests: { artifact: completedBuild.artifactDigest }
+              }
+            },
+            output: {
+              status: 'passed',
+              artifactDigest: completedBuild.artifactDigest,
+              revision: snapshot.revision
+            }
+          });
         }
         projectBuildResults.set(buildKey, completedBuild);
         if (!rollbackRetestInProgress && confirmedGameRegression(completedBuild.qualityFeedback)) {
@@ -7472,37 +7512,16 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       })
     };
   }
-  if (runtime?.journal && typeof runtime.journal.append === 'function' &&
+  if (runtime?.journal && commanderBridge && missionId &&
       ['completed', 'completed_with_caveat'].includes(result?.status)) {
-    const physicalDigest = journalPhysicalArtifactDigest(runtime.journal.entries);
-    const presentationRevision = workspaceSnapshot?.revision ?? result.workspaceRevision ?? null;
-    const presentation = studioArtifactPresentationReceipt({
-      artifactDigest: physicalDigest,
-      revision: presentationRevision,
-      projectId: typeof body.projectId === 'string' ? body.projectId : null,
-      missionId,
-      planDigest
-    });
-    const independentlyVerified = physicalDigest && runtime.journal.entries.some(entry =>
-      entry?.kind === 'verification' && entry.name !== 'independent.composite_delivery' &&
-      (entry.output?.artifactDigest === physicalDigest || entry.output?.resultDigest === physicalDigest) &&
-      [entry.status, entry.output?.status].filter(value => value != null).every(value => value === 'passed'));
-    if (presentation && independentlyVerified &&
-        !runtime.journal.entries.some(entry => entry?.name === 'studio.artifact_presented' &&
-          entry.output?.artifactDigest === physicalDigest)) {
-      const saved = await runtime.journal.append(presentation);
-      result = { ...result, receipts: [...(result.receipts ?? []), saved] };
-    }
-    if (commanderBridge && missionId && independentlyVerified) {
-      try {
-        await commanderBridge.settleVerifiedDelivery({
-          projectId: typeof body.projectId === 'string' ? body.projectId : projectId,
-          missionId
-        });
-        result = { ...result, receipts: runtime.journal.entries };
-      } catch {
-        // Missing delivery evidence stays not_run; outcome verification remains authoritative.
-      }
+    try {
+      await commanderBridge.settleVerifiedDelivery({
+        projectId: typeof body.projectId === 'string' ? body.projectId : projectId,
+        missionId
+      });
+      result = { ...result, receipts: runtime.journal.entries };
+    } catch {
+      // Missing delivery evidence stays not_run; outcome verification remains authoritative.
     }
   }
   const outcomeSnapshot = composeMissionOutcomeVerification({
