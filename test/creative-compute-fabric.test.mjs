@@ -154,7 +154,7 @@ test('Voyager turbo adapter polls a succeeded job and refuses Hunyuan by constru
   assert.equal(adapter.reservationUsd(), 0.05);
 });
 
-test('auto mode rejects a neural-required boss brief instead of substituting the factory', async () => {
+test('auto mode uses the local factory when no neural provider is configured', async () => {
   const store = memoryStore();
   const receipt = await runCreativeComputeJob({
     projectId: PROJECT,
@@ -168,10 +168,10 @@ test('auto mode rejects a neural-required boss brief instead of substituting the
     ]),
     remainingUsd: 5
   });
-  assert.equal(receipt.status, 'rejected');
-  assert.equal(receipt.path, 'neural_progressive');
-  assert.equal(receipt.reason, 'NEURAL_PROVIDER_UNAVAILABLE');
-  assert.equal(store.assets.length, 0);
+  assert.equal(receipt.status, 'produced');
+  assert.equal(receipt.path, 'procedural_factory');
+  assert.equal(receipt.fallback?.reason, 'NEURAL_PROVIDER_UNAVAILABLE');
+  assert.equal(store.assets.length, 1);
 });
 
 test('explicit procedural mode still stores a hashed factory candidate', async () => {

@@ -2047,7 +2047,7 @@ test('underspecified chat asks one clarification question without a model call',
     const done = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
     assert.equal(response.status, 200);
     assert.equal(modelCalls, 0);
-    assert.equal(done.status, 'completed_with_caveat');
+    assert.equal(done.status, 'awaiting_input');
     assert.equal(done.reason, 'CLARIFICATION_REQUIRED');
     assert.match(done.answer, /Vilken specifik artefakt/);
     assert.equal(done.workUnderstanding.proceedWithoutClarification, false);
@@ -2055,6 +2055,7 @@ test('underspecified chat asks one clarification question without a model call',
     assert.equal(saved.payload.outcomeVerification, 'not_run');
     assert.equal(saved.payload.receiptCount, 0);
     assert.equal(saved.payload.reason, 'CLARIFICATION_REQUIRED');
+    assert.equal(saved.payload.status, 'awaiting_input');
     assert.equal(typeof saved.payload.projectOutcome?.status, 'string');
   } finally {
     globalThis.fetch = originalFetch;
@@ -5745,4 +5746,18 @@ test('owner asset deletion uses the existing reference and hash checks and retur
   assert.equal(result.body.asset.deleted,true);
   assert.equal(result.body.asset.r2ObjectRetained,true);
   assert.equal((await remove(sha256)).body.error,'PROJECT_ASSET_NOT_FOUND');
+});
+
+test('project mission status needs project access and excludes operator recovery data', async () => {
+  const url = 'https://repair.example/v1/projects/' + previewProjectId + '/missions/m-status';
+  const scoped = { ...env, OPERATOR_API_TOKEN: undefined, REPAIR_COORDINATOR: { getByName: () => ({
+    ...stub,
+    async getMission(query) { return { ...query, state: 'executing', goal: 'private', events: ['private'] }; }
+  }) } };
+  const denied = await handleRepairControlRequest(new Request(url), scoped);
+  assert.equal(denied.status, 401);
+  const headers = { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] };
+  const result = await parsed(await handleRepairControlRequest(new Request(url,{headers}), scoped));
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, {ok:true, mission:{projectId:previewProjectId,missionId:'m-status',state:'executing',updatedAt:null}});
 });

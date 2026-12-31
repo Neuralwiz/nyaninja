@@ -102,6 +102,7 @@ test('a paused run says it waits for approval and is never reported as finished'
   assert.deepEqual(turnVerdict({ status: 'awaiting_approval' }), { state: 'waiting', text: 'Väntar på ditt godkännande' });
   assert.deepEqual(turnVerdict({ status: 'awaiting_input' }), { state: 'waiting', text: 'Väntar på ditt val' });
   assert.deepEqual(turnVerdict({ status: 'blocked' }), { state: 'error', text: 'Körningen stoppades' });
+  assert.deepEqual(turnVerdict({ status: 'blocked', reason: 'SOURCE_NOT_READ' }), { state: 'warning', text: 'Källan lästes inte' });
   assert.deepEqual(turnVerdict({ status: 'blocked', reason: 'COST_CEILING_EXCEEDED' }), { state: 'warning', text: 'Pausad · arbetet finns kvar' });
   assert.deepEqual(turnVerdict({ status: 'blocked', reason: 'ZERO_CREDITS' }), { state: 'warning', text: 'Pausad · arbetet finns kvar' });
   assert.deepEqual(turnVerdict({ status: 'completed' }), { state: 'warning', text: 'Klart men inte oberoende verifierat' });

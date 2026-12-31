@@ -198,9 +198,9 @@ function requestPrefixStability(previousSerial,nextSerial){
  while(shared<limit&&previousSerial[shared]===nextSerial[shared])shared++;
  return {prefixSharedChars:shared,prefixStableShare:nextSerial.length?Math.round((shared/nextSerial.length)*1000)/1000:0};
 }
-export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=0,retryBaseDelayMs=250,
+export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelStreamTimeoutMs=null,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=0,retryBaseDelayMs=250,
  stallNoteAfter=3,stallStopAfter=6,maxOpenPlanContinuations=2,maxContextChars=240000,budgetNoteStepsLeft=10,rebasedToolChars=6000,maxContextImages=4,maxRunCostUsd=0,remainingUsd=null,compactSelfModel=false,omitUnavailableTools=false}={}) {
- return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,modelIdleTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,maxModelTimeoutRetries,retryBaseDelayMs,
+ return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,modelStreamTimeoutMs,modelIdleTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,maxModelTimeoutRetries,retryBaseDelayMs,
   stallNoteAfter,stallStopAfter,maxOpenPlanContinuations,maxContextChars,budgetNoteStepsLeft,rebasedToolChars,maxContextImages,maxRunCostUsd,remainingUsd:Number.isFinite(remainingUsd)?remainingUsd:null,compactSelfModel:compactSelfModel===true,omitUnavailableTools:omitUnavailableTools===true};
 }
 const LONG_CONTEXT_SAFE_FOOTPRINT=190000;
@@ -953,7 +953,11 @@ export async function runAgent({
      for(const tool of requestToolsUnsorted){
       if(!orderedTools.some(item=>item.name===tool.name))orderedTools.push(tool);
      }
-     stableRequestToolOrder=orderedTools.map(tool=>tool.name);
+     // Keep the original position across temporary scope reductions. Only
+     // current authorized definitions above are ever included in the request.
+     for(const tool of orderedTools){
+      if(!stableRequestToolOrder.includes(tool.name))stableRequestToolOrder.push(tool.name);
+     }
      const requestTools=orderedTools;
      modelContextDigest=refreshSystemSelfModel();
      // Bound outbound tool history on every call. Durable messages, receipts and
@@ -1057,14 +1061,18 @@ export async function runAgent({
     emit({type:'agent.model_progress',step,phase:'context_ready',contextPreparationMs:Math.max(0,now()-contextStartedAt),requestFootprint:built.footprint});
     const dispatchBudget=remainingRunMs();
     if(dispatchBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
-    const timeoutMs=Math.min(policy.modelTimeoutMs,dispatchBudget);
+    // Only the primary streaming path supplies liveness. Non-streaming
+    // verification and repair calls retain the shorter model deadline.
+    const streamLimit=policy.modelIdleTimeoutMs>0 && Number.isFinite(policy.modelStreamTimeoutMs) && policy.modelStreamTimeoutMs>0
+     ?policy.modelStreamTimeoutMs:policy.modelTimeoutMs;
+    const timeoutMs=Math.min(streamLimit,dispatchBudget);
     const requestSerial=serializeModelRequest(built.callMessages,built.requestTools);
-    prefixStability=requestPrefixStability(previousRequestSerial,requestSerial);
-    previousRequestSerial=requestSerial;
+    prefixStability=previousRequestSerial?requestPrefixStability(previousRequestSerial,requestSerial):{};
     response=await withTimeout((innerSignal,touch)=>model.complete({
      runId,step,messages:built.callMessages,tools:built.requestTools,signal:innerSignal,
      onEvent:event=>{
       if(event?.type==='stream_activity'){touch();return;}
+      if(event?.type==='text_delta'||event?.type==='web_search_progress')touch();
       if(event?.type==='model_progress'){
        if(event.phase==='provider_dispatched')providerDispatched=true;
        emit({type:'agent.model_progress',step,phase:event.phase??'provider_progress'});
@@ -1073,8 +1081,9 @@ export async function runAgent({
       else if(event?.type==='text_delta'){if(!outputStarted){outputStarted=true;emit({type:'agent.model_output_progress',step});}emit({...event,step});}
       else emit(event);
      }
-    }),timeoutMs,dispatchBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal,
+    }),timeoutMs,dispatchBudget<=streamLimit?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal,
      policy.modelIdleTimeoutMs>0?{ms:Math.min(policy.modelIdleTimeoutMs,timeoutMs),code:'MODEL_TIMEOUT'}:null);
+    previousRequestSerial=requestSerial;
     modelError=null; break;
    } catch(error) {
     modelError=error;

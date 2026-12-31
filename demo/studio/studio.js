@@ -1470,7 +1470,8 @@ function turnVerdict(meta,{recovered=false,game=false}={}){
  const receiptsPresent=Number.isSafeInteger(meta?.receiptCount)?meta.receiptCount>0:Array.isArray(meta?.receipts)&&meta.receipts.length>0;
  const independentlyVerified=meta?.outcomeVerification==="passed"&&meta?.deliveryStatus!=="completed_unverified"&&receiptsPresent;
  let state,text;
- if(status==="blocked"&&["COST_CEILING_EXCEEDED","ZERO_CREDITS","XAI_CREDITS_EXHAUSTED","MODEL_TIMEOUT"].includes(meta?.reason)){state="warning";text="Pausad · arbetet finns kvar";}
+ if(status==="blocked"&&meta?.reason==="SOURCE_NOT_READ"){state="warning";text="Källan lästes inte";}
+ else if(status==="blocked"&&["COST_CEILING_EXCEEDED","ZERO_CREDITS","XAI_CREDITS_EXHAUSTED","MODEL_TIMEOUT"].includes(meta?.reason)){state="warning";text="Pausad · arbetet finns kvar";}
  else if(status==="failed"){state="error";text="Körningen misslyckades";}
  else if(outcome?.reason==="PROJECT_CHANGED_AFTER_BUILD"){state="warning";text="Projektet har ändrats och behöver byggas om";}
  else if(outcome?.reason==="PROJECT_ASSET_DELIVERY_FAILED"){state="error";text="Resurserna kunde inte verifieras";}
@@ -2502,7 +2503,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
   let detail={};try{detail=await response.json()}catch{}
   const code=detail.error||(attach&&(response.status===404||response.status===410)?"LIVE_RUN_NOT_FOUND":"CHAT_REQUEST_FAILED");
   const failure=new Error((detail.message||chatHttpFailureCopy(code)||code)+(code?" ("+code+")":""));
-  failure.code=code;failure.status=detail.status||null;throw failure;
+  failure.code=code;failure.status=detail.status||null;failure.httpStatus=response.status;throw failure;
  }
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
  return consumeChatResponse(response,{missionId,attach,signal,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onOwnerDecisionRequired,onReset,onDone,onHandoff,onScreenshot,onSources,onTerminalOutput,onLedger,onAssetPack,onArtifact});
@@ -2628,12 +2629,12 @@ async function followLiveRun({assistant,body,signal,onDone,windowMs=45*60_000}){
   }catch(error){
    if(signal?.aborted||error?.name==="AbortError")throw error;
    if(["LIVE_RUN_NOT_FOUND","LIVE_RUN_PAUSED","LIVE_RUN_FAILED","LIVE_RUN_ENDED"].includes(error?.code))return false;
-   if(error?.fromServer||!isRecoverableStreamFailure(error))throw error;
+   if(error?.fromServer||(!isRecoverableStreamFailure(error)&&![408,502,503,504].includes(error?.httpStatus)))throw error;
   }
-  attempt++;
+  if(++attempt>=3)throw new Error("STREAM_STALLED");
   await waitForReconnectChance(Math.min(600*2**Math.min(attempt,5),15_000),signal);
  }
- return false;
+ throw new Error("STREAM_STALLED");
 }
 // Coming back to the tab: a socket that iOS froze in the background is cut now instead of after the stall timeout.
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&liveStream&&Date.now()-liveStream.lastByteAt>20_000)liveStream.cancel();});
@@ -3397,11 +3398,10 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0,{explicit=fa
  activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;setComposerBusy(true);
  setTurnLive(assistant._turn,attempt?"Ansluter igen · försök "+(attempt+1):explicit?"Fortsätter där körningen avbröts":"Kontrollerar om körningen fortfarande pågår");
  try{
-  if(attempt===0){
+  if(attempt===0||!explicit){
    // A run that is still going on the server is followed, not restarted: the whole run so far is replayed.
    liveCursor={missionId:activeMissionId,epoch:"",seq:0};
-   try{if(await followLiveRun({assistant,body,signal,onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})}))return;}
-   catch(followError){if(signal.aborted||followError?.name==="AbortError"||followError?.fromServer)throw followError;}
+   if(await followLiveRun({assistant,body,signal,onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})}))return;
   }
   // Nothing is left to follow. Sending the message again starts a new, paid run, so only a click does it.
   if(!explicit){showPausedRun(assistant,pendingRun);return;}
@@ -3422,7 +3422,7 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0,{explicit=fa
    else if(state.pendingRun?.status==="blocked"){finishTurn(assistant,{state:"error",text:"Kunde inte återuppta säkert"});setPlainBody(body,"Det finns mer än en avbruten körning att stämma av. Ingenting startades, så inget kan ha körts två gånger.");}
    else if(state.pendingRun?.status==="resume"&&state.pendingRun.runId===pendingRun.runId&&attempt<2){
     setTurnLive(assistant._turn,"Ansluter igen strax");
-    setTimeout(()=>resumeInterruptedChat(pendingRun,assistant,attempt+1,{explicit}),attempt===0?1200:3500);
+    setTimeout(()=>resumeInterruptedChat(pendingRun,assistant,attempt+1,{explicit:false}),attempt===0?1200:3500);
    }else if(["LIVE_RUN_ENDED","LIVE_RUN_FAILED","LIVE_RUN_PAUSED"].includes(error?.code)){
     showPausedRun(assistant,state.pendingRun?.status==="resume"?(state.pendingRun.runId===pendingRun.runId?pendingRun:{...pendingRun,...state.pendingRun}):pendingRun,error);
    }else if(state.pendingRun?.status==="resume"){
@@ -4152,7 +4152,7 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
  const turn=assistant._turn;
  const live=text=>setTurnLive(turn,text);
  const fail=(state,text,explanation)=>{finishTurn(assistant,{state,text});setPlainBody(body,explanation);};
- live("Live via journal · servern arbetar");
+ live("Kontrollerar uppdragets journal …");
  // Recovery is read-only journal and live GETs. It never starts a new model call.
  void clientMessageId;void image;void history;void webSearch;
  try{

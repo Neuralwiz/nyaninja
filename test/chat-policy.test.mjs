@@ -67,7 +67,7 @@ test('interactive website tasks are escalated while explanatory WebAgent questio
   assert.equal(browserPolicy.maxSteps, 100);
   assert.equal(browserPolicy.maxToolCalls, 300);
   assert.equal(browserPolicy.maxContextImages, 2);
-  assert.equal(chatAgentPolicy({ message: 'Build a 3D model in Blender of a core and an arm.' }).maxContextImages, 8);
+  assert.equal(chatAgentPolicy({ message: 'Build a 3D model in Blender of a core and an arm.' }).maxContextImages, 12);
   assert.equal(browserPolicy.maxRunCostUsd, 2);
   assert.equal(chatAgentPolicy({ message: 'Explain DNS' }).maxRunCostUsd, 0);
 });
@@ -316,4 +316,12 @@ test('construction delivery stays on the full catalog when the prompt also says 
   assert.equal(composeAdaptiveResourcePlan({ message: prompt }).toolScope, 'full');
   assert.equal(composeAdaptiveResourcePlan({ message: prompt }).promptScope, 'full');
   assert.equal(composeAdaptiveResourcePlan({ message: 'Läs src/core/agent-loop.mjs' }).toolScope, 'full');
+});
+
+test('paid stream has an idle timeout and cannot exceed its host deadline', () => {
+  const policy = chatAgentPolicy({message: 'Build a 3D model in Blender', remainingHostMs: 900000});
+  assert.equal(policy.modelStreamTimeoutMs, 885000);
+  assert.equal(policy.modelIdleTimeoutMs, 75000);
+  assert.equal(policy.maxModelTimeoutRetries, 0);
+  assert.equal(chatAgentPolicy({message:'Explain DNS', remainingHostMs: 20000}).modelStreamTimeoutMs, 5000);
 });

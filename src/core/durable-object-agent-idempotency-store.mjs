@@ -1,3 +1,33 @@
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const CHUNK = 48 * 1024;
+const MAX_CHUNKS = 16;
+
+function encodeUpdate(value) {
+  try { return { value: validateValue(value) }; }
+  catch (error) {
+    if (error.message !== 'AGENT_IDEMPOTENCY_VALUE_TOO_LARGE' ||
+        value.status !== 'completed' || value.output === undefined) throw error;
+    const { output, ...header } = value;
+    validateValue(header);
+    let json = null;
+    try { json = JSON.stringify(output); } catch { json = null; }
+    const portable = typeof json === 'string' && json.length > 0;
+    const bytes = portable ? new TextEncoder().encode(json) : new TextEncoder().encode(String(json ?? ''));
+    // A completed observation must stay completed. Keep the record bounded and
+    // retain a digest when the payload cannot be stored in full.
+    if (!portable || bytes.length > CHUNK * MAX_CHUNKS) {
+      return { value: { ...header, outputOmitted: true, outputBytes: bytes.length, outputDigest: digest(bytes) } };
+    }
+    if (!isDeepStrictEqual(JSON.parse(json), output)) {
+      return { value: { ...header, outputOmitted: true, outputBytes: bytes.length, outputDigest: digest(bytes) } };
+    }
+    return { value: header, bytes, payload: { count: Math.ceil(bytes.length / CHUNK), sha: digest(bytes) } };
+  }
+}
+
 const clone = value => structuredClone(value);
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const MAX_VALUE_BYTES = 64 * 1024;
@@ -61,7 +91,21 @@ export function createDurableObjectAgentIdempotencyStore({
   return Object.freeze({
     async get(key) {
       const row = storage.kv.get(keyOf(key));
-      return row === undefined ? null : clone(row.value);
+      if (!row?.payload) return row === undefined ? null : clone(row.value);
+      const { count, sha } = row.payload;
+      const corrupt = () => { throw new Error('AGENT_IDEMPOTENCY_RECORD_CORRUPT'); };
+      if (!Number.isInteger(count) || count < 1 || count > MAX_CHUNKS) corrupt();
+      const bytes = new Uint8Array(count * CHUNK);
+      let length = 0;
+      for (let i = 0; i < count; i++) {
+        const part = storage.kv.get(keyOf(key) + ':output:' + i);
+        if (!(part instanceof Uint8Array) || part.length > CHUNK) corrupt();
+        bytes.set(part, length);
+        length += part.length;
+      }
+      const data = bytes.subarray(0, length);
+      if (digest(data) !== sha) corrupt();
+      return { ...clone(row.value), output: JSON.parse(new TextDecoder().decode(data)) };
     },
     async create(key, value) {
       validateValue(value);
@@ -74,7 +118,7 @@ export function createDurableObjectAgentIdempotencyStore({
       });
     },
     async update(key, value) {
-      validateValue(value);
+      const encoded = encodeUpdate(value);
       storage.transactionSync(() => {
         const storageKey = keyOf(key);
         const current = storage.kv.get(storageKey);
@@ -113,9 +157,16 @@ export function createDurableObjectAgentIdempotencyStore({
           throw new Error('AGENT_IDEMPOTENCY_TRANSITION_DENIED');
         }
         if (recoveryAlreadyApplied) return;
+        // The manifest and all parts commit atomically after lease validation.
+        if (encoded.payload) {
+          for (let i = 0; i < encoded.payload.count; i++) {
+            storage.kv.put(storageKey + ':output:' + i, encoded.bytes.slice(i * CHUNK, (i + 1) * CHUNK));
+          }
+        }
         storage.kv.put(storageKey, {
           version: current.version + 1,
-          value: clone(value)
+          ...(encoded.payload ? { payload: encoded.payload } : {}),
+          value: clone(encoded.value)
         });
       });
     },
@@ -127,6 +178,9 @@ export function createDurableObjectAgentIdempotencyStore({
       storage.transactionSync(() => {
         for (const [rowKey, row] of Array.from(storage.kv.list({ prefix }))) {
           if (!runs.has(row?.value?.runId)) continue;
+          if (row.payload) {
+            for (let i = 0; i < MAX_CHUNKS; i++) storage.kv.delete(rowKey + ':output:' + i);
+          }
           storage.kv.delete(rowKey); erased += 1;
         }
       });

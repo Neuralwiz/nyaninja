@@ -202,6 +202,7 @@ import { readWebPage, readerModelText } from '../adapters/web/web-reader.mjs';
 import { UNBACKED_NOTE, checkAnswerSources, linksIn, sourceCheckSummary } from '../core/source-check.mjs';
 import { buildMissionContinuationFocus } from '../core/mission-supervisor.mjs';
 import { canonicalJson } from '../core/journal.mjs';
+import { createMissionReadDiagnosticsTool } from './mission-read-diagnostics.mjs';
 import { readMissionRequirementControl, evaluateMissionExecutionGate } from '../core/mission-requirement-control.mjs';
 import { requirementProofFinishGuard } from '../core/requirement-proof-finish-guard.mjs';
 import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier, reopenInterruptedMissionTasks, revalidateCommittedMissionEvidence } from '../core/mission-commander-bridge.mjs';
@@ -4477,6 +4478,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           caveat: 'Requirements are owner-grounded and durably registered, not implemented or proven. Each objective must be mapped to Mission tasks and exact-artifact evidence.' };
       }
     });
+    registry.register(createMissionReadDiagnosticsTool({
+      coordinator: projectCoordinator, projectId, missionId
+    }));
     registry.register({
       name: 'mission_requirement_status',
       description: 'Read the authoritative requirement overview for the current project Mission. Use at the start of substantial follow-up work and whenever resuming after interruption, before choosing what to do next. Returns the persisted owner requirements, their mapped Mission tasks, independent task-verification state, journal-verified proof state, blockers and the recommended next action. Follow the recommendation: resume the existing committed Mission instead of repeating completed tasks; inspect blockers instead of blindly retrying; never treat missing or inconclusive evidence as success. This is a read-only projection over existing Mission state and RunJournals.',
@@ -6968,7 +6972,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   try {
     result = askClarification
       ? {
-        status: 'completed_with_caveat',
+        status: 'awaiting_input',
         reason: 'CLARIFICATION_REQUIRED',
         answer: clarificationAnswer,
         receipts: [],
@@ -7395,8 +7399,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     isOwnProductSourceRequest(ownerGoal) ||
     isRepositoryEngineeringRequest(policyMessage) ||
     isRepositoryEngineeringRequest(ownerGoal);
-  if (result.status === 'completed' && sourceInspectionRemainsIncomplete(receipts, { sourceInspectRequested })) {
-    result = { ...result, status: 'completed_with_caveat' };
+  if (['completed', 'completed_with_caveat'].includes(result.status) &&
+      sourceInspectionRemainsIncomplete(receipts, { sourceInspectRequested })) {
+    result = { ...result, status: 'blocked', reason: 'SOURCE_NOT_READ' };
   }
   // The playtest ledger, not model prose, is the owner-facing record of what the game can do.
   if (typeof result?.answer === 'string' && (['completed', 'completed_with_caveat'].includes(result.status) ||
