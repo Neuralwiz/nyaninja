@@ -61,3 +61,44 @@ test('partial, malformed and absent usage retain the full reservation', async ()
     assert.equal(debit.outcome, 'unknown');
   }
 });
+
+for (const stage of ['waiting', 'headers']) {
+  test('abort while ' + stage + ' closes a stalled body and settles once', async () => {
+    const controller = new AbortController();
+    const reason = new Error('MODEL_TIMEOUT');
+    let sends = 0, cancels = 0, ceiling;
+    const settlements = [];
+    const model = createXaiResponsesModel({
+      apiKey: 'mock',
+      costBudget: {
+        reserve({ amountMicroUsd }) { ceiling = amountMicroUsd; return { reserved: true }; },
+        settle(input) { settlements.push(input); return { settled: true }; }
+      },
+      fetchImpl() {
+        sends++;
+        return new Response(new ReadableStream({
+          start(stream) {
+            stream.enqueue(new TextEncoder().encode('data: {"type":"response.in_progress"}\n\n'));
+          },
+          cancel() { cancels++; return new Promise(() => {}); }
+        }));
+      }
+    });
+    let timer;
+    try {
+      const result = await Promise.race([
+        model.complete({ messages: [], signal: controller.signal, onEvent(event) {
+          if (stage === 'headers' && event.phase === 'provider_headers') controller.abort(reason);
+          if (stage === 'waiting' && event.type === 'stream_activity') queueMicrotask(() => controller.abort(reason));
+        }}).catch(error => error),
+        new Promise(resolve => { timer = setTimeout(() => resolve('stalled'), 500); })
+      ]);
+      assert.equal(result, reason);
+      assert.equal(sends, 1);
+      assert.equal(cancels, 1);
+      assert.equal(settlements.length, 1);
+      assert.equal(settlements[0].actualMicroUsd, ceiling);
+      assert.equal(settlements[0].outcome, 'unknown');
+    } finally { clearTimeout(timer); }
+  });
+}
