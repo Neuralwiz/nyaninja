@@ -141,8 +141,12 @@ function livePauseReason(snapshot) {
   if (snapshot.status) return 'LIVE_RUN_ENDED';
   return snapshot.recorded === true ? 'LIVE_RUN_PAUSED' : 'LIVE_RUN_NOT_FOUND';
 }
+function cloneChatRequest(request) {
+  try { return typeof request?.clone === 'function' ? request.clone() : request; }
+  catch { return request; }
+}
 async function routeChat(request, env) {
-  const diagnosticRequest = request.clone();
+  const diagnosticRequest = cloneChatRequest(request);
   try {
     const chat = await dispatchChat(request, env);
     if (!chat.ok) await recordOwnerChatStartFailure(diagnosticRequest, env, chat);

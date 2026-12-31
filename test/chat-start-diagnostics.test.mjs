@@ -97,3 +97,15 @@ test('a rejected owner chat records one diagnostic and only the owner can read i
   ), env);
   assert.equal(denied.status, 403);
 });
+
+test('a duck-typed GET /api/chat still returns method not allowed', async () => {
+  const response = await handleRepairControlRequest({
+    url: 'https://nyaninja.cryptchat.chat/api/chat',
+    method: 'GET',
+    headers: new Headers({ cookie: '__Host-nyaninja_artifact=forged' }),
+    async text() { return ''; },
+    async json() { return {}; }
+  }, { REPAIR_COORDINATOR: { getByName() { return {}; } } });
+  assert.equal(response.status, 405);
+  assert.equal((await response.json()).error, 'METHOD_NOT_ALLOWED');
+});

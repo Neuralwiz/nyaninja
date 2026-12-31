@@ -26,7 +26,10 @@ async function ownerProjectKey(request, env, projectId) {
 export async function recordOwnerChatStartFailure(request, env, result, thrown = null) {
   if (!result || result.ok || typeof env?.REPAIR_COORDINATOR?.getByName !== 'function') return;
   let body = null;
-  try { body = await readJson(request.clone(), CHAT_BODY_LIMIT); } catch { return; }
+  try {
+    const readable = typeof request?.clone === 'function' ? request.clone() : request;
+    body = await readJson(readable, CHAT_BODY_LIMIT);
+  } catch { return; }
   const projectId = typeof body?.projectId === 'string' && PROJECT_ID.test(body.projectId) ? body.projectId : null;
   if (!projectId) return;
   const projectKey = await ownerProjectKey(request, env, projectId);
