@@ -654,6 +654,7 @@ const missionStorageKey="nyaninja.mission.v1:"+projectId;
 const missionConfirmationKey=missionStorageKey+":confirmed";
 function setMissionLocation(missionId=null,owner=projectId){
  const url=new URL(location.href);
+ if(!landingDraft)url.searchParams.delete("new");
  if(!landingDraft||owner!==projectId)url.searchParams.set("projectId",owner);
  if(typeof missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId))url.searchParams.set("mission",missionId);
  else url.searchParams.delete("mission");
@@ -4059,7 +4060,7 @@ function goHome(){
  if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
  if(landingDraft&&!$("#commandInput").value&&!pendingScreenshot){afterMenuChoice();$("#commandInput").focus();return;}
  if(($("#commandInput").value.trim()||pendingScreenshot)&&!confirm("Lämna det oskickade utkastet och öppna ett nytt projekt?"))return;
- location.assign(location.pathname);
+ location.assign(location.pathname+"?new=1");
 }
 $("#studioHome").addEventListener("click",goHome);
 $("#newProjectButton").addEventListener("click",goHome);
