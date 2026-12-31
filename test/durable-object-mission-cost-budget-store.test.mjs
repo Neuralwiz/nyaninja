@@ -37,7 +37,10 @@ test('mission model spend reservations are atomic, isolated and idempotent', () 
   const first = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 300_000, reservationMicroUsd: 150_000 });
   const second = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 300_000, reservationMicroUsd: 150_000 });
   assert.equal(first.reserve({ missionId: 'mission-a', reservationId: id(1) }).reserved, true);
-  assert.equal(second.reserve({ missionId: 'mission-a', reservationId: id(1) }).duplicate, true);
+  const replayed = second.reserve({ missionId: 'mission-a', reservationId: id(1) });
+  assert.equal(replayed.duplicate, true);
+  assert.equal(replayed.reserved, false, 'a duplicate reservation id must not authorize a second paid dispatch');
+  assert.equal(replayed.reason, 'MISSION_COST_RESERVATION_DUPLICATE');
   assert.equal(second.reserve({ missionId: 'mission-a', reservationId: id(2) }).reserved, true);
   assert.equal(first.reserve({ missionId: 'mission-a', reservationId: id(3) }).reason, 'MISSION_COST_CEILING_EXCEEDED');
   assert.equal(first.get({ missionId: 'mission-b' }).reservedMicroUsd, 0);
@@ -149,6 +152,35 @@ test('explicit late provider evidence reconciles expiry once in either direction
     assert.equal(store.settle({ ...input, actualMicroUsd: 0, costSource: 'provider' }).duplicate, true);
     assert.equal(store.get(input).spentMicroUsd, actualMicroUsd);
   }
+});
+
+test('unknown provider outcomes hold reserved spend until one idempotent reconcile', () => {
+  const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 300_000 });
+  const input = { missionId: 'mission-reconcile', reservationId: id(701) };
+  store.reserve({ ...input, amountMicroUsd: 150_000 });
+  const held = store.get(input);
+  assert.equal(held.reservedMicroUsd, 150_000);
+  assert.equal(held.spentMicroUsd, 0);
+  store.settle({ ...input, actualMicroUsd: 150_000, costSource: 'conservative_estimate', outcome: 'unknown' });
+  const unknown = store.get(input);
+  assert.equal(unknown.reservedMicroUsd, 0);
+  assert.equal(unknown.spentMicroUsd, 150_000);
+  assert.equal(unknown.uncertainSpentMicroUsd, 150_000);
+  assert.equal(store.settle({ ...input, actualMicroUsd: 0, costSource: 'estimate', outcome: 'completed' }).duplicate, true);
+  assert.equal(store.get(input).spentMicroUsd, 150_000, 'missing usage must not refund unknown spend to zero');
+  const lower = store.settle({ ...input, actualMicroUsd: 20_000, costSource: 'provider', outcome: 'completed' });
+  assert.equal(lower.settled, true);
+  assert.equal(lower.budget.spentMicroUsd, 20_000);
+  assert.equal(store.settle({ ...input, actualMicroUsd: 180_000, costSource: 'provider', outcome: 'completed' }).duplicate, true);
+  assert.equal(store.get(input).spentMicroUsd, 20_000);
+
+  const high = { missionId: 'mission-reconcile-high', reservationId: id(702) };
+  store.reserve({ ...high, amountMicroUsd: 150_000 });
+  store.settle({ ...high, actualMicroUsd: 150_000, costSource: 'conservative_estimate', outcome: 'unknown' });
+  const raised = store.settle({ ...high, actualMicroUsd: 180_000, costSource: 'provider', outcome: 'completed' });
+  assert.equal(raised.budget.spentMicroUsd, 180_000);
+  assert.equal(store.settle({ ...high, actualMicroUsd: 180_000, costSource: 'provider', outcome: 'completed' }).duplicate, true);
+  assert.equal(store.get(high).spentMicroUsd, 180_000);
 });
 
 test('explicit unknown settlement reconciles later provider evidence exactly once', () => {

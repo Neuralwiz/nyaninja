@@ -56,6 +56,21 @@ test('more than four views do not silently truncate independent evidence', async
   assert.equal((await assess({ ...input, renders: many, images: many })).assessment, null);
   assert.equal(calls.reserve, 0);
 });
+test('duplicate visual-assessor reservations never dispatch a second paid critic call', async () => {
+  let fetches = 0;
+  const assess = createCreativeVisualAssessor({
+    apiKey: 'test-only',
+    costBudget: {
+      reserve: async () => ({ reserved: true, duplicate: true }),
+      settle: async () => { throw new Error('must not settle'); }
+    },
+    fetchImpl: async () => { fetches++; return { ok: true, json: async () => ({}) }; }
+  });
+  const result = await assess(input);
+  assert.equal(result.assessment, null);
+  assert.equal(result.reason, 'MISSION_COST_CEILING_EXCEEDED');
+  assert.equal(fetches, 0);
+});
 test('provider adapter binds actual images and original scene context outside model JSON', async () => {
   const { assess, calls } = mockedAssessor();
   const result = await assess(input);

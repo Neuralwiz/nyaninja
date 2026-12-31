@@ -28,6 +28,22 @@ function harness({ missionReserved = true, projectReserved = true, projectThrows
   return { budget: createMissionAssetCostBudget({ missionBudget, projectBudget }), calls };
 }
 
+test('duplicate Mission image reservations never open a project reservation', async () => {
+  const calls = [];
+  const budget = createMissionAssetCostBudget({
+    missionBudget: {
+      async reserve(input) { calls.push(['mission.reserve', input]); return { reserved: true, duplicate: true }; },
+      async settle(input) { calls.push(['mission.settle', input]); return { settled: true }; }
+    },
+    projectBudget: {
+      async reserve(input) { calls.push(['project.reserve', input]); return { reserved: true }; },
+      async settle() { throw new Error('must not settle project'); }
+    }
+  });
+  await assert.rejects(budget.reserve({ amountUsd: 0.08 }), error => error.message === 'MISSION_COST_CEILING_EXCEEDED');
+  assert.deepEqual(calls.map(([name]) => name), ['mission.reserve']);
+});
+
 test('Mission ceiling refusal prevents any project reservation or provider work', async () => {
   const { budget, calls } = harness({ missionReserved: false });
   await assert.rejects(budget.reserve({ amountUsd: 0.08 }), error => error.message === 'MISSION_COST_CEILING_EXCEEDED');

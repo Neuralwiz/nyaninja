@@ -23,6 +23,17 @@ test('reserves spend atomically and blocks concurrent overspend', () => {
   assert.equal(store.get().reservedUsd, 0.09);
 });
 
+test('duplicate in-flight asset reservations cannot authorize a second paid image call', () => {
+  const store = createDurableObjectGameAssetBudgetStore({ storage: memoryStorage(), budgetUsd: 1 });
+  const reservationId = '00000000-0000-4000-8000-000000000099';
+  assert.equal(store.reserve({ reservationId, amountUsd: 0.09 }).reserved, true);
+  const replayed = store.reserve({ reservationId, amountUsd: 0.09 });
+  assert.equal(replayed.duplicate, true);
+  assert.equal(replayed.reserved, false);
+  assert.equal(replayed.reason, 'GAME_ASSET_BUDGET_RESERVATION_DUPLICATE');
+  assert.equal(store.get().reservedUsd, 0.09);
+});
+
 test('settles actual provider usage once and releases reservation', () => {
   const store = createDurableObjectGameAssetBudgetStore({ storage: memoryStorage(), budgetUsd: 1 });
   const reservationId = '00000000-0000-4000-8000-000000000003';

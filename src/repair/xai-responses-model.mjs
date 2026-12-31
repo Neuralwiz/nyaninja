@@ -291,7 +291,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
       try { extended = await costBudget.extendForOwnerRun(); } catch { extended = null; }
       if (extended?.raised === true) attempt = await tryReserve();
     }
-    if (attempt.reservation?.reserved !== true) {
+    if (attempt.reservation?.reserved !== true || attempt.reservation?.duplicate === true) {
       const error = new Error('COST_CEILING_EXCEEDED');
       error.code = 'COST_CEILING_EXCEEDED';
       error.budget = attempt.reservation?.budget ?? null;
@@ -386,6 +386,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
             await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'unknown');
             throw cause;
           }
+          await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'unknown');
           const error = new Error('XAI_NETWORK_ERROR');
           error.code = 'XAI_NETWORK_ERROR';
           error.retryable = false;
@@ -449,6 +450,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
           await settleRejected(reservationId, payload);
           throw providerError(response, payload);
         } else {
+          await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'unknown');
           throw providerError(response, payload);
         }
       }
@@ -457,6 +459,8 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         // Apply the same explicit rejection accounting after the effort fallback.
         if (response.status >= 400 && response.status < 500 && response.status !== 408) {
           await settleRejected(reservationId, payload);
+        } else {
+          await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'unknown');
         }
         throw providerError(response, payload);
       }
@@ -464,17 +468,17 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
       try {
         result = await readResponseStream(response, onEvent, signal);
       } catch (error) {
-        if (signal?.aborted) {
-          await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'unknown');
-        }
+        await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'unknown');
         throw error;
       }
       const baseTelemetry = modelTelemetry(result, requestModel);
-      const actualMicroUsd = baseTelemetry.costUsd == null
+      const missingUsage = baseTelemetry.costUsd == null;
+      const actualMicroUsd = missingUsage
         ? reservedMicroUsd : Math.max(0, Math.round(baseTelemetry.costUsd * 1_000_000));
-      const costSource = baseTelemetry.costSource === 'provider' ? 'provider'
+      const costSource = missingUsage ? 'conservative_estimate'
+        : baseTelemetry.costSource === 'provider' ? 'provider'
         : baseTelemetry.costSource === 'estimate' ? 'estimate' : 'conservative_estimate';
-      await settleCall(reservationId, actualMicroUsd, costSource);
+      await settleCall(reservationId, actualMicroUsd, costSource, missingUsage ? 'unknown' : 'completed');
       const calls = (result.output ?? []).filter(item => item.type === 'function_call').map(item => {
         let args;
         try { args = JSON.parse(item.arguments ?? '{}'); } catch { throw new Error('XAI_FUNCTION_ARGUMENTS_INVALID'); }
