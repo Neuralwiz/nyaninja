@@ -268,7 +268,7 @@ function boundVisualObservation(record) {
   return record;
 }
 
-async function workspaceHasBlend(projectCoordinator) {
+async function workspaceHasBlend(projectCoordinator, expected = null) {
   if (typeof projectCoordinator?.listWorkspaceFiles !== 'function') return false;
   const files = await projectCoordinator.listWorkspaceFiles();
   if (!Array.isArray(files)) return false;
@@ -276,17 +276,19 @@ async function workspaceHasBlend(projectCoordinator) {
     file.path.replace(/^\/workspace\//, ''), file
   ]));
   const manifestPath = 'assets/application/persist/blend-manifest.json';
-  if (!byPath.has(manifestPath)) return byPath.has(BLEND_PATH);
+  if (!byPath.has(manifestPath)) return expected === null && byPath.has(BLEND_PATH);
   // A published manifest is usable only if every referenced payload exists
   // with the expected content identity. Never fall back to a stale raw scene.
   const content = await readWorkspaceText(projectCoordinator, manifestPath);
   if (!content || sha256(content) !== byPath.get(manifestPath)?.sha256) return false;
+  if (expected && sha256(content) !== expected.persist?.manifestSha256) return false;
   let manifest;
   try { manifest = JSON.parse(content); } catch { return false; }
   if (manifest?.schema !== 'nyaninja/application-blend-persist/v1' ||
       manifest.blendPath !== BLEND_PATH ||
       !/^[a-f0-9]{64}$/.test(manifest.blendSha256 ?? '') ||
       !Array.isArray(manifest.chunks) || !manifest.chunks.length) return false;
+  if (expected && (manifest.blendSha256 !== expected.sha256 || manifest.chunks.length !== expected.persist?.chunkCount)) return false;
   const seen = new Set();
   for (const chunk of manifest.chunks) {
     if (typeof chunk?.path !== 'string' ||
@@ -646,6 +648,12 @@ export function createApplicationBridgeTools({
           (candidateDir ? file.startsWith(candidateDir) && isTrialRenderPath('assets/application/renders/' + file.slice(candidateDir.length)) : isTrialRenderPath(file))));
     } else if (persistence !== 'commit' || (result?.exitCode === 0 && result?.timedOut !== true)) {
       await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence());
+    }
+    // Verify the exact saved generation after remote publication, before issuing evidence.
+    const savedScene = parsed.receipts?.findLast(item => item.op === 'save_blend' && item.status === 'ok')?.output;
+    if (persistence !== 'trial' && savedScene?.path === BLEND_PATH &&
+        !(await workspaceHasBlend(projectCoordinator, savedScene))) {
+      return { status: 'unknown', reason: 'BLENDER_SCENE_PUBLICATION_UNVERIFIED', requestId, requestSha256 };
     }
     // Optional diagnostic evidence must not turn a published scene into a failed tool.
     // Only the final agent-bound bridge stage gets a receipt; probes and trials do not.
