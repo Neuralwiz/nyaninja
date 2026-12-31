@@ -2142,6 +2142,12 @@ export async function runAgent({
     const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure,outcomeStatus:initialStatus,toolRisk:tool.risk,sideEffect:preSideEffect?'none':(error?.sideEffect??null)});
     const status=preSideEffect?'blocked':diagnosis.category==='outcome_unknown'?'unknown':initialStatus;
     const priorRecord=await idempotency.get(key);
+    // A journal or presentation failure after durable completion cannot undo an effect.
+    // Stop this run rather than attempting an illegal completed-to-failed transition.
+    if(priorRecord?.status==='completed'&&priorRecord.executionId===executionId) {
+     emit({type:'agent.tool_post_commit_failed',name:tool.name,operationId:key,reason:failureCode});
+     throw error;
+    }
     const readRetries=Number.isSafeInteger(priorRecord?.readRetries)?priorRecord.readRetries:0;
     const retryableReadTimeout=tool.risk==='read'&&status==='unknown'&&
       ['TOOL_TIMEOUT_UNKNOWN','RUN_TIME_BUDGET'].includes(failureCode)&&readRetries<1;
