@@ -1931,7 +1931,30 @@ export async function runAgent({
    }
    // Existing-operation lookups above may reconcile, but another tool,
    // argument set or per-call key must not bypass an unresolved write.
-   const pendingEffect=tool.risk!=='read'&&currentJournalActions(journal.entries??allReceipts).find(row=>row.pendingEffect);
+   let pendingEffect=tool.risk!=='read'&&currentJournalActions(journal.entries??allReceipts).find(row=>row.pendingEffect);
+   if(pendingEffect&&!signal?.aborted&&remainingRunMs()>0){
+    // Reconcile the original durable operation, not the new proposed mutation.
+    const entry=pendingEffect.entry;
+    const pendingKey=entry.output?.idempotencyKey;
+    const originalTool=toolsForModel().find(item=>item.name===entry.name&&item.availability!==false);
+    const original=typeof pendingKey==='string'?await idempotency.get(pendingKey):null;
+    if(originalTool&&original?.runId===runId&&original.tool===entry.name&&
+       original.contractDigest===originalTool.contractDigest&&entry.contractDigest===originalTool.contractDigest&&
+       original.arguments&&canonicalJson(original.arguments)===canonicalJson(entry.input)){
+     const settled=await reconcileUnknownEffect({tool:originalTool,call:{arguments:original.arguments},key:pendingKey,prior:original});
+     const completed=settled?.status==='completed'&&settled.reconciliation?.status==='completed';
+     const notApplied=settled?.status==='failed'&&settled.reconciliation?.status==='not_applied';
+     if(completed||notApplied){
+      await record({kind:'tool',name:originalTool.name,status:completed?'duplicate':'failed',input:original.arguments,
+       output:{idempotencyKey:pendingKey,priorStatus:completed?'completed':'unknown',effectRisk:originalTool.risk,reconciled:true,...(notApplied?{effectState:'not_applied'}:{})}});
+      // The proposed action was planned against uncertain state. Require a fresh
+      // decision rather than dispatching it against the newly reconciled state.
+      const receipt=await record({kind:'mission',name:'dispatch_deferred',status:'deferred',input:{step,tool:tool.name},output:{reason:'REPLAN_AFTER_EFFECT_RECONCILIATION',priorReceipt:entry.id}});
+      messages.push({role:'tool',name:call.name,toolCallId:call.id,content:bounded({status:'not_run',reason:'REPLAN_AFTER_EFFECT_RECONCILIATION',receipt:receipt.id,priorOperationId:pendingKey,priorEffect:completed?'completed':'not_applied',recoveryHint:'The original effect is now reconciled. Observe current state and choose the next action. Do not repeat a completed operation.'})});
+      continue;
+     }
+    }
+   }
    if(pendingEffect||(observeReadiness&&tool.risk!=='read'&&transitions.some(item=>item.failure))){
     const reason=pendingEffect?'EFFECT_RECONCILIATION_REQUIRED':'REPLAN_AFTER_FAILED_CHECK';
     const receipt=await record({kind:'mission',name:'dispatch_deferred',status:'deferred',input:{step,tool:tool.name},output:{reason,readiness,priorReceipt:pendingEffect?.entry.id??null}});
