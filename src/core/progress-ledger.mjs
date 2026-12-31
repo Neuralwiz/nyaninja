@@ -166,15 +166,16 @@ export function createProgressLedger(state = null) {
     const source=receipt.output;
     const evidenceKey=!failure&&(name==='github_inspect_source'||name==='github_inspect_public_source')&&source&&typeof source==='object'&&typeof source.commitSha==='string'&&typeof (source.path??receipt.input?.path)==='string'&&typeof (source.repository??receipt.input?.repository)==='string'&&typeof source.content==='string'
       ? sha(canonicalEvidence({repository:source.repository??receipt.input?.repository,path:source.path??receipt.input?.path,commitSha:source.commitSha,startLine:source.startLine??null,endLine:source.endLine??null,content:source.content})) : null;
+    const evidenceRepeated = evidenceKey !== null && evidence.has(evidenceKey);
     let transition;
     if (classified === 'unknown' && !failure) transition = 'INSUFFICIENT_EVIDENCE';
     else if (before?.failure && !failure && classified === 'success') transition = 'RESOLVED';
     else if (before && !before.failure && failure) transition = 'REGRESSED';
     else if (before?.failure && failure) transition = before.failure === failure || receipt.status === 'blocked' ? 'STAGNATED' : 'SHIFTED';
     // A first attempt that fails is not progress; only a new successful observation is.
-    else transition = failure || classified !== 'success' || outcomes.has(outcome) || (evidenceKey&&evidence.has(evidenceKey)) ? 'STAGNATED' : 'PROGRESSED';
+    else transition = failure || classified !== 'success' || outcomes.has(outcome) || evidenceRepeated ? 'STAGNATED' : 'PROGRESSED';
     if(evidenceKey){evidence.delete(evidenceKey);evidence.add(evidenceKey);}
-    transitions.push({tool: name, transition, failure: failure ? failure.split(':')[0] : null, receiptId: typeof receipt.id === 'string' ? receipt.id : null, actionFingerprint: sha(actionKey), fingerprint: sha(actionKey + '|' + (failure ?? 'no-new-evidence')), repeated: before !== undefined});
+    transitions.push({tool: name, transition, failure: failure ? failure.split(':')[0] : null, receiptId: typeof receipt.id === 'string' ? receipt.id : null, actionFingerprint: sha(actionKey), fingerprint: sha(actionKey + '|' + (failure ?? 'no-new-evidence')), repeated: before !== undefined, evidenceRepeated});
     outcomes.add(outcome);
     actions.delete(actionKey); actions.set(actionKey, {outcome, failure});
     while (actions.size > MAX_ACTIONS) actions.delete(actions.keys().next().value);
@@ -203,7 +204,7 @@ export function stepHasNewObservation(transitions) {
   item?.transition === 'PROGRESSED' ||
   item?.transition === 'RESOLVED' ||
   item?.transition === 'SHIFTED' ||
-  item?.repeated !== true
+  (item?.repeated !== true && item?.evidenceRepeated !== true && item?.transition !== 'INSUFFICIENT_EVIDENCE')
  );
 }
 
