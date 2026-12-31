@@ -275,9 +275,10 @@ test('simple conversation and bounded inspect stay off the full Operator catalog
     message: 'Report only the live Worker health tag if a read-only tool can observe it. If that capability is missing, name the missing capability and stop.',
     remainingUsd: 0.12
   });
-  assert.equal(partner.promptScope, 'inspect');
-  assert.equal(partner.toolScope, 'source_inspect');
-  assert.equal(partner.maxOutputTokens, 4096);
+  assert.equal(partner.promptScope, 'full');
+  assert.equal(partner.toolScope, 'full');
+  assert.equal(partner.tightBudget, true);
+  assert.equal(partner.maxOutputTokens, 2048);
   assert.equal(partner.raisesBudgetCeiling, false);
   assert.equal(chatAgentPolicy({ message: 'Say hello in one word.' }).maxSteps, 4);
   assert.equal(isSourceInspectionRequest('Hur fungerar NyaNinjas chat?'), true);
@@ -288,6 +289,24 @@ test('simple conversation and bounded inspect stay off the full Operator catalog
   const webRead = 'Read https://example.com and summarize it. Read-only.';
   assert.equal(isBoundedSourceInspectRequest(webRead), false);
   assert.equal(composeAdaptiveResourcePlan({ message: webRead }).toolScope, 'full');
+});
+
+test('read-only runtime investigation keeps the authorized catalog instead of GitHub source-inspect scope', () => {
+  const prompts = [
+    'Undersök dina faktiska resurser, verktyg, applikationer och compute via nödvändiga read-only kontroller.',
+    'Investigate your actual resources, tools, applications and compute using the necessary read-only checks.',
+    'Kan du undersöka dina faktiska resurser, verktyg, applikationer och compute med nödvändiga read-only kontroller?'
+  ];
+  for (const message of prompts) {
+    assert.equal(isBoundedSourceInspectRequest(message), false, message);
+    const plan = composeAdaptiveResourcePlan({ message });
+    assert.equal(plan.toolScope, 'full', message);
+    assert.equal(plan.promptScope, 'full', message);
+  }
+  assert.equal(isBoundedSourceInspectRequest('Inspect GET /health in Neuralwiz/nyaninja and report the production health tag currently served. Use github_inspect_public_source. Do not modify files.'), true);
+  assert.equal(composeAdaptiveResourcePlan({
+    message: 'Läs src/core/agent-loop.mjs. Do not modify files.'
+  }).toolScope, 'source_inspect');
 });
 
 test('construction delivery stays on the full catalog when the prompt also says show it in chat', () => {

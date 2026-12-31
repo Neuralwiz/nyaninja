@@ -372,13 +372,14 @@ export function isBoundedSourceInspectRequest(message = '') {
   const sourceInspection = sourceTool || isSourceInspectionRequest(value) || isRepositoryEngineeringRequest(value);
   // External URL reading is not repository inspection, even when the owner says read-only.
   if ((mentionsPublicUrlOrHost(value) || isReadOnlyUrlInquiry(value)) && !sourceInspection) return false;
-  const diagnosis = sourceInspection ||
-    /\b(?:inspect|investigate|review|analyze|diagnose|undersök\w*|granska\w*|analysera\w*|report|visa|läs|read)\b/i.test(value);
+  // Source-inspect scope is only for repository/source reads. A read-only
+  // investigation of runtime tools, applications or compute is not source
+  // inspection and must keep the authorized catalog.
+  if (!sourceInspection) return false;
   const mutating = isReadOnlyDiagnosisRequest(value)
     ? /\b(?:apply (?:the |this )?(?:patch|fix)|implement the|write the|edit the|commit)\b/i.test(value)
     : /\b(?:fix|repair|implement|refactor|debug|patch|write|edit|commit|publish|reparera\w*|implementera\w*|ändra)\b/i.test(value);
-  if (mutating) return false;
-  return diagnosis && (sourceInspection || !mentionsPublicUrlOrHost(value));
+  return !mutating;
 }
 
 export function chatModelForMessage({ message = '' } = {}) {
