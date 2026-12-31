@@ -622,21 +622,31 @@ export function createApplicationBridgeTools({
     } else if (persistence !== 'commit' || (result?.exitCode === 0 && result?.timedOut !== true)) {
       await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence());
     }
-    // Persist a bounded request-bound execution receipt only after publication.
-    // This proves the bridge stage, not completion of the outer application tool.
-    const executionReceipt = {
-      schema: 'nyaninja/blender-execution-receipt/v1',
-      requestId, requestSha256,
-      operationId: typeof operationContext.operationId === 'string' ? operationContext.operationId : null,
-      executionId: typeof operationContext.executionId === 'string' ? operationContext.executionId : null,
-      resultSha256: sha256(JSON.stringify(parsed)),
-      sceneDigest: parsed.observation?.sceneDigest ?? null,
-      persistence,
-      workspaceRevision: await currentWorkspaceRevision(projectCoordinator)
-    };
-    const executionReceiptPath = 'assets/application/execution-receipts/' + sha256(requestId) + '.json';
-    await writeJson(projectCoordinator, executionReceiptPath, executionReceipt, fence());
-    return { status: 'ok', result: parsed, terminal: result, executionReceipt: { ...executionReceipt, path: executionReceiptPath } };
+    // Optional diagnostic evidence must not turn a published scene into a failed tool.
+    // Only the final agent-bound bridge stage gets a receipt; probes and trials do not.
+    let executionReceipt = null;
+    let executionReceiptStatus = 'not_requested';
+    if (typeof operationContext.operationId === 'string' && typeof operationContext.executionId === 'string') {
+      try {
+        const receipt = {
+          schema: 'nyaninja/blender-execution-receipt/v1',
+          requestId, requestSha256,
+          operationId: operationContext.operationId,
+          executionId: operationContext.executionId,
+          resultSha256: sha256(JSON.stringify(parsed)),
+          sceneDigest: parsed.observation?.sceneDigest ?? null,
+          persistence,
+          workspaceRevision: await currentWorkspaceRevision(projectCoordinator)
+        };
+        const receiptPath = 'assets/application/execution-receipts/' + sha256(operationContext.operationId + ':' + operationContext.executionId) + '.json';
+        await writeJson(projectCoordinator, receiptPath, receipt, fence());
+        executionReceipt = { ...receipt, path: receiptPath };
+        executionReceiptStatus = 'recorded';
+      } catch {
+        executionReceiptStatus = 'unavailable';
+      }
+    }
+    return { status: 'ok', result: parsed, terminal: result, executionReceipt, executionReceiptStatus };
   };
 
   const packageGlb = async glb => {
@@ -1552,6 +1562,7 @@ export function createApplicationBridgeTools({
             next: 'chat_asset_import_engine_manifest'
           } : null,
           constructionSummary: constructionSummary(observation, structural),
+          bridgeExecutionEvidence: { status: ran.executionReceiptStatus ?? 'not_requested', receipt: ran.executionReceipt ?? null, scope: 'bridge_stage_only' },
           applicationState: state,
           environment,
           mission: missionBinding(),
