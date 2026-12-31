@@ -12,6 +12,8 @@ import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerP
 import { buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../src/adapters/game/artifact-gameplay-probe.mjs';
 import { chatMessageIdempotencyKey } from '../src/runner/worker-api.mjs';
 
+const REAL_BROWSER_SCREENSHOT_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR4nGNQSFjwHx9mGBkKAKhzh8GuOT/fAAAAAElFTkSuQmCC';
+
 const operatorToken = 'operator-secret-' + 'o'.repeat(40);
 const runnerToken = 'runner-secret-' + 'r'.repeat(40);
 const verifierToken = 'verifier-secret-' + 'v'.repeat(40);
@@ -2690,7 +2692,7 @@ test('artifact Browser Run evidence distinguishes inspected, failed and inconclu
         semantics: { h1Count: 1, headingCount: 3, landmarkCount: 4, formCount: 1, interactiveCount: 4,
           unnamedControlCount: 0, imagesMissingAlt: 0, viewportMetaPresent: true, titlePresent: true, descriptionMetaPresent: true }
       },
-      screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' }
+      screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: REAL_BROWSER_SCREENSHOT_PNG }
     }
   }, digest, 123);
   assert.equal(inspected.status, 'inspected');
@@ -2719,7 +2721,7 @@ test('artifact Browser Run evidence distinguishes inspected, failed and inconclu
           inaccessibleStylesheets: 1
         }
       },
-      screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' }
+      screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: REAL_BROWSER_SCREENSHOT_PNG }
     }
   }, digest, 124);
   assert.equal(adaptive.viewportAudits.length, 9);
@@ -2742,7 +2744,7 @@ test('artifact Browser Run evidence distinguishes inspected, failed and inconclu
           { profile: 'desktop', horizontalOverflow: false }
         ]
       },
-      screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' }
+      screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: REAL_BROWSER_SCREENSHOT_PNG }
     }
   }, digest, 125);
   assert.equal(uncertain.responsiveStatus, 'inconclusive');
@@ -2765,7 +2767,7 @@ test('artifact Browser Run evidence distinguishes inspected, failed and inconclu
     result: {
       type: 'build_artifact_browser_run',
       inspection: { readyState: 'complete', pageErrors: ['ReferenceError: game is not defined'], consoleErrors: [], resourceErrors: [], failedImages: [] },
-      screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' }
+      screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: REAL_BROWSER_SCREENSHOT_PNG }
     }
   }, digest, 124);
   assert.equal(failed.status, 'failed');
@@ -2779,7 +2781,7 @@ test('artifact Browser Run evidence distinguishes inspected, failed and inconclu
       url: 'https://studio.example/v1/projects/' + 'a'.repeat(32) +
         '/preview/index.html',
       readyState: 'complete', pageErrors: [], consoleErrors: [], resourceErrors: [], failedImages: []
-    }, screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' } }
+    }, screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: REAL_BROWSER_SCREENSHOT_PNG } }
   }, digest, 126, expectedUrl);
   assert.equal(wrongArtifact.status, 'inconclusive');
   assert.equal(wrongArtifact.reason, 'BROWSER_ARTIFACT_URL_MISMATCH');
@@ -2787,7 +2789,7 @@ test('artifact Browser Run evidence distinguishes inspected, failed and inconclu
     status: 'completed',
     result: { type: 'build_artifact_browser_run', inspection: {
       url: expectedUrl, readyState: 'complete', pageErrors: [], consoleErrors: [], resourceErrors: [], failedImages: []
-    }, screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' } }
+    }, screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: REAL_BROWSER_SCREENSHOT_PNG } }
   }, digest, 127, expectedUrl);
   assert.equal(exactArtifact.status, 'inspected');
 });
@@ -2904,7 +2906,7 @@ test('build artifact stream emits ordered build, capture, Browser Run and screen
     readyState: 'complete',
     canvasCount: 1,
     errorCount: 0,
-    screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' }
+    screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: REAL_BROWSER_SCREENSHOT_PNG }
   });
   assert.equal(browser[0].data.phase, 'browser_completed');
   assert.equal(browser[0].data.browserStatus, 'inspected');

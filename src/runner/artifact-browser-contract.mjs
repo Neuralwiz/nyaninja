@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isProjectResourceError } from '../adapters/game/artifact-gameplay-probe.mjs';
+import { screenshotIssue } from '../core/screenshot-image.mjs';
 import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '../core/web-design-audit.mjs';
 import { evaluateDesignQuality } from '../core/design-quality-engine.mjs';
 
@@ -303,10 +304,9 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
     ? inspection.resourceErrors.filter(isProjectResourceError).slice(0, 20).map(value => redactArtifactObservationUrl(value)).filter(Boolean)
     : [];
   const screenshot = result.result.screenshot;
-  const screenshotCaptured = screenshot?.type === 'browser_screenshot' &&
-    ['image/jpeg', 'image/png', 'image/webp'].includes(screenshot.mediaType) &&
-    typeof screenshot.data === 'string' && screenshot.data.length > 0 &&
-    screenshot.data.length <= 3_000_000;
+  // A nonempty Base64 string is not proof of an actual browser screenshot.
+  // Reuse the same bounded media/signature validation as active-page captures.
+  const screenshotCaptured = screenshotIssue(screenshot) === null;
   const status = pageErrors.length || consoleErrors.length || resourceErrors.length || inspection.failedImages?.length
     ? 'failed'
     : inspection.readyState === 'complete' && screenshotCaptured ? 'inspected' : 'inconclusive';
