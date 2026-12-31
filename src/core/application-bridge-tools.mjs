@@ -584,17 +584,6 @@ export function createApplicationBridgeTools({
       session: false,
       capturePaths: ['/workspace/' + RESULT_PATH]
     }, snapshot, Array.isArray(binaryAssets) ? binaryAssets : [], fence());
-    if (persistence === 'trial') {
-      const render = request.operations.find(item => item.op === 'render_views');
-      const candidateDir = render?.args?.output?.startsWith(CANDIDATE_RENDER_ROOT) ? render.args.output + '/' : null;
-      await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence(), file =>
-        file.startsWith('assets/application/candidates/rollback-trial.blend') ||
-        file.startsWith('assets/application/candidates/experiment-') ||
-        (Boolean(render) &&
-          (candidateDir ? file.startsWith(candidateDir) && isTrialRenderPath('assets/application/renders/' + file.slice(candidateDir.length)) : isTrialRenderPath(file))));
-    } else if (persistence !== 'commit' || (result?.exitCode === 0 && result?.timedOut !== true)) {
-      await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence());
-    }
     if (result?.timedOut === true || result?.exitCode === 124) {
       return {
         status: 'unknown',
@@ -620,6 +609,18 @@ export function createApplicationBridgeTools({
         reason: 'BLENDER_RESULT_UNBOUND',
         reconcile: reconcileUnknownApplicationOutcome({ started: true, terminalResult: result })
       };
+    }
+    // Only a successful result bound to this exact request may publish workspace files.
+    if (persistence === 'trial') {
+      const render = request.operations.find(item => item.op === 'render_views');
+      const candidateDir = render?.args?.output?.startsWith(CANDIDATE_RENDER_ROOT) ? render.args.output + '/' : null;
+      await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence(), file =>
+        file.startsWith('assets/application/candidates/rollback-trial.blend') ||
+        file.startsWith('assets/application/candidates/experiment-') ||
+        (Boolean(render) &&
+          (candidateDir ? file.startsWith(candidateDir) && isTrialRenderPath('assets/application/renders/' + file.slice(candidateDir.length)) : isTrialRenderPath(file))));
+    } else if (persistence !== 'commit' || (result?.exitCode === 0 && result?.timedOut !== true)) {
+      await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence());
     }
     return { status: 'ok', result: parsed, terminal: result };
   };
