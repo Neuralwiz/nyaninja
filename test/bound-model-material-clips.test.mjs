@@ -276,6 +276,10 @@ test('unsupported CUBICSPLINE clips cannot masquerade as bound animation evidenc
     const mesh = findMesh(loaded.scene);
     assert.ok(mesh);
     assert.equal(mesh.animationPlayer.bound, false);
+    assert.equal(mesh.animationPlayer.running, false, 'Unsupported clip must not schedule playback');
+    const before = transformKey(mesh);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(transformKey(mesh), before, 'Unsupported clip must not mutate scene nodes');
     const boot = await probe(loaded.context, glb);
     assert.equal(boot.boundModels.models[0].instantiated, false);
     assert.deepEqual(collectBoundModelRuntimeEvidence({ scenarios: { boot } }), []);
