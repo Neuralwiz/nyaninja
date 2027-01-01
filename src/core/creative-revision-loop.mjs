@@ -5,6 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
+import { creativeRenderCoverage } from './creative-visual-critic.mjs';
 // Measurement-only optimization helpers; final visual acceptance remains independent.
 export { evaluateGeometryTradeoffs, estimateGeometrySensitivity } from './geometry-tradeoff-evaluation.mjs';
 
@@ -63,10 +64,9 @@ function boundVerdict(observation, critic) {
       !validHash(observation.sceneDigest) || observation.sceneDigest !== critic.sceneDigest ||
       !Array.isArray(observation.views) || !observation.views.length ||
       !observation.views.every(view => view?.status === 'measured' && typeof view.view === 'string') ||
-      !Array.isArray(critic.renderSha256) || critic.renderSha256.length !== observation.views.length ||
-      (observation.workspaceRevision != null && observation.workspaceRevision !== critic.workspaceRevision)) return false;
-  const hashes = observation.views.map(view => view?.sha256);
-  return hashes.every(validHash) && JSON.stringify(hashes.sort()) === JSON.stringify([...critic.renderSha256].sort());
+      !Number.isSafeInteger(observation.workspaceRevision) || observation.workspaceRevision < 0 ||
+      observation.workspaceRevision !== critic.workspaceRevision) return false;
+  return creativeRenderCoverage(observation.views, critic.assessedRenders);
 }
 
 export function judgeCreativeRevision({
