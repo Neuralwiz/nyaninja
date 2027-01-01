@@ -151,18 +151,22 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
         !Number.isSafeInteger(defect.workspaceRevision) || defect.workspaceRevision < 0 ||
         defect.workspaceRevision !== observation?.workspaceRevision) continue;
     const sceneWide = ['underexposed_presentation', 'cropped_presentation', 'empty_silhouette'].includes(defect.kind);
-    const key = sceneWide ? defect.kind : defect.kind + ':' + (defect.object ?? '');
+    const key = JSON.stringify([defect.kind, sceneWide ? null : defect.object ?? null,
+      defect.parent ?? null, defect.bone ?? null, defect.view ?? null]);
     if (used.has(key)) continue;
     used.add(key);
     if (defect.kind === 'unnatural_connection') {
       const correction = measuredConnectionMove(defect, observation);
-      if (correction) operations.push(correction);
-      continue;
+      if (correction) {
+        operations.push(correction);
+        continue;
+      }
     }
     // Creative choices require context-specific experiments, not preset edits.
     investigations.push(Object.freeze({
       kind: defect.kind, repairClass: defect.repairClass ?? 'inspect',
-      object: defect.object ?? null, view: defect.view ?? null,
+      object: defect.object ?? null, parent: defect.parent ?? null,
+      bone: defect.bone ?? null, view: defect.view ?? null,
       sceneDigest: defect.sceneDigest, workspaceRevision: defect.workspaceRevision,
       next: 'formulate_and_test_intervention',
       preserveUnaffected: true
