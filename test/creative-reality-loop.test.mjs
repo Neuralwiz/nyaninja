@@ -273,3 +273,14 @@ test('independent critic cannot attest matching absent or invalid revisions', ()
     assert.equal(result.visualQuality, 'not_run');
   }
 });
+
+
+test('creative defects request investigation instead of conflicting preset edits', () => {
+  const observation = { sceneDigest: 'a'.repeat(64), workspaceRevision: 3, objects: [{ name: 'Body', type: 'MESH' }] };
+  const grounded = groundVisualDefects({ observation, workspaceRevision: 3, defects: ['weak_silhouette', 'cropped_presentation', 'underexposed_presentation', 'flat_surface_response'].map(kind => ({ kind, object: 'Body' })) });
+  const repair = proposeTargetedRepairs({ grounded, observation });
+  assert.deepEqual(repair.operations, []);
+  assert.equal(repair.investigations.length, 4);
+  assert.ok(repair.investigations.every(item => item.next === 'formulate_and_test_intervention'));
+  assert.deepEqual(proposeTargetedRepairs({ grounded, observation: { ...observation, workspaceRevision: 4 } }).investigations, []);
+});
