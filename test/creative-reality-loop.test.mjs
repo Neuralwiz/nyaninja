@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { compileConstructionOperations } from '../src/core/creative-geometry-structure.mjs';
 import assert from 'node:assert/strict';
 import { isolateApplicationWorkspaceFiles, isApplicationPersistPath } from '../src/core/application-workspace.mjs';
 import { projectApplicationState, applyApplicationCognitiveDelta } from '../src/core/application-state.mjs';
@@ -382,4 +383,20 @@ test('plant trial hypotheses require exact scene and workspace revision', () => 
   assert.equal(formulate({ ...trial, sceneDigest: 'b'.repeat(64) }).status, 'not_run');
   assert.equal(formulateCreativeRepairHypothesis({ defect: { ...defect, workspaceRevision: undefined,
     plantTrial: { ...trial, workspaceRevision: undefined } } }).status, 'not_run');
+});
+
+test('organic skeleton compiler never silently discards segments above its limit', () => {
+  const compile = count => compileConstructionOperations({ structure: {
+    parts: [{ id: 'branches', role: 'branch', count, branching: true, organic: true }],
+    relations: [], materials: [], acceptance: {}, needs: {}
+  } });
+  const atLimit = compile(24);
+  const skeleton = [...(atLimit.operations ?? []), ...(atLimit.batches ?? []).flat()]
+    .find(op => op.op === 'build_skeleton');
+  assert.equal(skeleton?.args.segments.length, 24);
+  const overLimit = compile(25);
+  assert.equal(overLimit.status, 'not_run');
+  assert.ok(overLimit.unresolved.includes('SKELETON_SEGMENT_LIMIT_EXCEEDED'));
+  assert.deepEqual(overLimit.operations, []);
+  assert.deepEqual(overLimit.batches, []);
 });
