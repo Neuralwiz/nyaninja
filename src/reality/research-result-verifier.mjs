@@ -64,6 +64,11 @@ export function verifyResearchVerificationReceipt(receipt) {
           !Number.isFinite(check.threshold) || typeof check.observed !== 'number' ||
           !Number.isFinite(check.observed) || typeof check.unit !== 'string' ||
           !validId(check.evidenceRef))) return false;
+      if (check.status !== 'unknown') {
+        const passed = check.operator === 'gte' ? check.observed >= check.threshold
+          : check.operator === 'lte' ? check.observed <= check.threshold : check.observed === check.threshold;
+        if (check.status !== (passed ? 'pass' : 'fail')) return false;
+      }
     }
     const expectedVerdict = receipt.checks.some(check => check.status === 'fail') ? 'falsified'
       : receipt.checks.every(check => check.status === 'pass') ? 'criteria_satisfied' : 'inconclusive';
