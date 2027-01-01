@@ -49,9 +49,8 @@ function measuredConnectionMove(defect, observation) {
   // Refuse to mutate on names/positions alone or on stale scene evidence.
   if (!/^[a-f0-9]{64}$/.test(defect.sceneDigest ?? '') ||
       defect.sceneDigest !== observation?.sceneDigest ||
-      (Number.isSafeInteger(defect.workspaceRevision) &&
-        Number.isSafeInteger(observation?.workspaceRevision) &&
-        defect.workspaceRevision !== observation.workspaceRevision)) return null;
+      !Number.isSafeInteger(defect.workspaceRevision) || defect.workspaceRevision < 0 ||
+      defect.workspaceRevision !== observation?.workspaceRevision) return null;
   const objects = Array.isArray(observation?.objects) ? observation.objects : [];
   const child = objects.find(o => o.type === 'MESH' && o.name === defect.object);
   const parent = objects.find(o => o.type === 'MESH' && o.name === defect.parent);
