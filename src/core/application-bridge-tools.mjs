@@ -1833,7 +1833,8 @@ export function createApplicationBridgeTools({
           ? [{ kind: 'foot_sliding', bone: trial.bone, armature: trial.armature, plantTrial }] : [];
         const measuredObservation = {
           ...observation,
-          ...measurementExtras(invoked, observation, { workspaceRevision, glbSha256 })
+          ...measurementExtras(invoked, observation, { workspaceRevision, glbSha256 }),
+          workspaceRevision
         };
         const structural = await structuralFeedback(observation, boundRequirements, measurementExtras(invoked, observation, { workspaceRevision, glbSha256 }));
         const connectionDefects = (structural.structuralVerification?.unsatisfied ?? [])
