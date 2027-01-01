@@ -424,7 +424,7 @@ function measuredSamples(rows) {
           object: output.name,
           lostFeatures,
           coveragePercent,
-          vertices: Number.isFinite(output.vertices) ? output.vertices : requested?.args?.maxVertices ?? null,
+          vertices: Number.isFinite(output.vertices) ? output.vertices : null,
           maxVertices: Number.isFinite(output.tradeoff?.maxVertices) ? output.tradeoff.maxVertices
             : Number.isFinite(requested?.args?.maxVertices) ? requested.args.maxVertices : null,
           preserved: output.featureReport?.preserved === true && lostFeatures.length === 0 && !(coveragePercent != null && coveragePercent < 95),
@@ -438,7 +438,7 @@ function measuredSamples(rows) {
         },
         cost: {
           vertices: Number.isFinite(output.vertices) ? output.vertices : null,
-          elapsedMs: Number.isFinite(output.meshingElapsedMs) ? output.meshingElapsedMs : null
+          elapsedMs: Number.isFinite(output.meshingElapsedMs) && output.meshingElapsedMs > 0 ? output.meshingElapsedMs : null
         }
       });
     }
