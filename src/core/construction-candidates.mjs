@@ -17,7 +17,7 @@ export function parseCandidateMetric(metric) {
   if (extra !== undefined) fail('CANDIDATE_METRIC_INVALID');
   const valid = (kind === 'topology' && a && TOPOLOGY_FIELDS.has(b)) ||
     ((kind === 'size' || kind === 'position') && a && Object.hasOwn(AXES, b)) ||
-    (kind === 'distance' && a && b) ||
+    (kind === 'distance' && a && b && a !== b) ||
     (kind === 'result' && a && b === undefined) ||
     (kind === 'structure' && a === 'unsatisfied' && b === undefined) ||
     (kind === 'visual' && a === 'defects' && b === undefined) ||
@@ -44,7 +44,9 @@ export function normalizeConstructionExperiment(experiment) {
   const ids = new Set();
   for (const item of candidates) {
     if (!/^[a-z0-9_-]{1,24}$/.test(item?.id ?? '') || ids.has(item.id) || !item.parameters || typeof item.parameters !== 'object' ||
-        Array.isArray(item.parameters) || Object.values(item.parameters).some(value => !Number.isFinite(value))) fail('CANDIDATES_INVALID');
+        Array.isArray(item.parameters) || Object.keys(item.parameters).length < 1 || Object.keys(item.parameters).length > 8 ||
+        Object.values(item.parameters).some(value => !(Number.isFinite(value) || typeof value === 'boolean' ||
+          (typeof value === 'string' && value.length > 0 && value.length <= 120)))) fail('CANDIDATES_INVALID');
     ids.add(item.id);
   }
   if (!['minimize', 'maximize'].includes(experiment.objective?.direction)) fail('CANDIDATE_OBJECTIVE_INVALID');
@@ -105,12 +107,13 @@ export function measureCandidate(metrics, { receipts = [], observation, geometry
     else if (kind === 'size') value = object(a)?.worldBounds?.size?.[AXES[b]];
     else if (kind === 'position') value = object(a)?.worldBounds?.center?.[AXES[b]];
     else if (kind === 'distance') {
-      value = geometry?.pairs?.find(row => row.kind === 'non_penetration' && [row.a, row.b].includes(a) && [row.a, row.b].includes(b))?.distance;
+      value = geometry?.pairs?.find(row => row.kind === 'non_penetration' && ((row.a === a && row.b === b) || (row.a === b && row.b === a)))?.distance;
     } else if (kind === 'result') value = output('run_isolated_script')?.result?.[a];
     else if (kind === 'structure') {
-      value = verification && ['passed', 'failed'].includes(verification.status)
-        ? (verification.unsatisfied?.length ?? 0) + (verification.missing?.length ?? 0) : null;
-    } else if (kind === 'visual') value = visual?.status === 'measured' ? (visual.defects?.length ?? 0) : null;
+      value = verification && ['passed', 'failed'].includes(verification.status) &&
+        Array.isArray(verification.unsatisfied) && Array.isArray(verification.missing)
+        ? verification.unsatisfied.length + verification.missing.length : null;
+    } else if (kind === 'visual') value = visual?.status === 'measured' && Array.isArray(visual.defects) ? visual.defects.length : null;
     else if (kind === 'deviation') {
       const receipt = constructionReceipt(receipts, a);
       value = receipt?.deviation?.[b] ?? (b === 'p95' ? receipt?.tradeoff?.deviationP95 : null);
@@ -133,7 +136,10 @@ export function measureCandidate(metrics, { receipts = [], observation, geometry
 }
 
 export function judgeCandidate(experiment, metrics) {
-  if (!Number.isFinite(metrics[experiment.objective.metric])) return { feasible: false, reason: 'OBJECTIVE_UNMEASURED' };
+  const missingMetrics = [...new Set([experiment.objective.metric, ...experiment.invariants.map(rule => rule.metric)])]
+    .filter(metric => !Number.isFinite(metrics[metric]));
+  if (!Number.isFinite(metrics[experiment.objective.metric])) return { feasible: false, reason: 'OBJECTIVE_UNMEASURED', missingMetrics };
+  if (missingMetrics.length) return { feasible: false, reason: 'INVARIANT_UNMEASURED', missingMetrics };
   const violated = experiment.invariants.filter(rule => {
     const value = metrics[rule.metric];
     if (!Number.isFinite(value)) return true;
@@ -147,13 +153,19 @@ export function selectCandidate(experiment, rows) {
     { metric: experiment.objective.metric, direction: experiment.objective.direction },
     ...(experiment.tieBreakers ?? [])
   ];
-  return rows.filter(row => row.feasible).sort((left, right) => {
+  // A declared ranking metric is part of the comparison contract.
+  // Never silently skip missing evidence or commit an order-dependent winner.
+  const feasible = rows.filter(row => row.feasible);
+  if (feasible.some(row => ranked.some(rule => !Number.isFinite(row.metrics?.[rule.metric])))) return null;
+  return feasible.sort((left, right) => {
     for (const rule of ranked) {
       const leftValue = left.metrics[rule.metric];
       const rightValue = right.metrics[rule.metric];
-      if (!Number.isFinite(leftValue) || !Number.isFinite(rightValue) || leftValue === rightValue) continue;
+      if (leftValue === rightValue) continue;
       return (rule.direction === 'minimize' ? 1 : -1) * (leftValue - rightValue);
     }
-    return 0;
+    // Equal measured outcomes do not establish superiority. Use a stable
+    // identifier only for reproducible selection, not as quality evidence.
+    return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
   })[0] ?? null;
 }
