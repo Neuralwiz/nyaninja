@@ -31,7 +31,10 @@ function admittedPackage(name, identity = digest) {
 
 test('reuse prefers the verified method with recorded benefit', () => {
   const selection = selectEvidenceDrivenReuse({
-    problem: { requiredName: null, desiredEffects: ['construction repair'], domain: 'construction' },
+    problem: {
+      requiredName: null, desiredEffects: ['construction repair'], domain: 'construction',
+      resourceConstraints: { environmentDigest: digest }
+    },
     packages: [
       admittedPackage('repair_slow', digest),
       admittedPackage('repair_fast', otherDigest)
@@ -52,7 +55,7 @@ test('reuse prefers the verified method with recorded benefit', () => {
 test('failed reuse falls back instead of repeating a disproven method', () => {
   const pkg = admittedPackage('construction_repair');
   const selection = selectEvidenceDrivenReuse({
-    problem: { requiredName: 'construction_repair' },
+    problem: { requiredName: 'construction_repair', resourceConstraints: { environmentDigest: digest } },
     packages: [pkg],
     receipts: [
       {
@@ -65,6 +68,26 @@ test('failed reuse falls back instead of repeating a disproven method', () => {
   assert.equal(selection.decision, 'fallback');
   assert.equal(selection.package, null);
   assert.equal(selection.reason, 'REUSE_BENEFIT_DISPROVEN');
+});
+
+test('missing environment identity cannot reuse an environment-bound package', () => {
+  const pkg = admittedPackage('construction_repair');
+  const selection = selectEvidenceDrivenReuse({
+    problem: { requiredName: 'construction_repair' },
+    packages: [pkg]
+  });
+  assert.equal(selection.decision, 'fallback');
+  assert.equal(selection.reason, 'ENVIRONMENT_IDENTITY_MISSING');
+  const gap = classifyCapabilityGap({
+    requirement: createCapabilityRequirement({
+      requiredName: 'construction_repair',
+      desiredEffects: ['construction repair']
+    }),
+    registry: new ToolRegistry(),
+    packages: [pkg]
+  });
+  assert.notEqual(gap.class, 'reusable');
+  assert.equal(gap.reason, 'ENVIRONMENT_IDENTITY_MISSING');
 });
 
 test('stale environment knowledge is not reused', () => {
@@ -86,7 +109,8 @@ test('stale environment knowledge is not reused', () => {
 test('gap classification falls back when the only matching package previously failed', () => {
   const requirement = createCapabilityRequirement({
     requiredName: 'construction_repair',
-    desiredEffects: ['construction repair']
+    desiredEffects: ['construction repair'],
+    resourceConstraints: { environmentDigest: digest }
   });
   const gap = classifyCapabilityGap({
     requirement,
@@ -149,7 +173,10 @@ test('successful reuse is not treated as measured improvement', () => {
   assert.equal(outcomes.get('repair_fast')?.measuredBenefit ?? null, null);
   assert.equal(outcomes.get('skill-a')?.measuredBenefit ?? null, null);
   const selection = selectEvidenceDrivenReuse({
-    problem: { requiredName: null, desiredEffects: ['construction repair'], domain: 'construction' },
+    problem: {
+      requiredName: null, desiredEffects: ['construction repair'], domain: 'construction',
+      resourceConstraints: { environmentDigest: digest }
+    },
     packages: [
       admittedPackage('repair_slow', digest),
       admittedPackage('repair_fast', otherDigest)
@@ -233,7 +260,8 @@ test('successful execution without measured improvement leaves benefit unset', a
     runId: 'reuse-exec', projectId: 'project-reuse', missionId: 'mission-reuse'
   });
   await rehydrateAdmittedCapabilities({
-    registry, store, projectId: 'project-reuse', authorize: async () => ({ allowed: true }), journal
+    registry, store, projectId: 'project-reuse', authorize: async () => ({ allowed: true }), journal,
+    environmentDigest: pkg.environmentDigest
   });
   const executed = await registry.get('composed_echo').execute({ value: 7 });
   assert.equal(executed.status, 'completed');
@@ -244,7 +272,7 @@ test('successful execution without measured improvement leaves benefit unset', a
   const outcomes = projectReuseOutcomes(journal.entries);
   assert.equal(outcomes.get('composed_echo')?.measuredBenefit ?? null, null);
   const selection = selectEvidenceDrivenReuse({
-    problem: { requiredName: 'composed_echo' },
+    problem: { requiredName: 'composed_echo', resourceConstraints: { environmentDigest: pkg.environmentDigest } },
     packages: [{ ...pkg, lifecycle: 'admitted' }],
     receipts: journal.entries
   });
@@ -272,8 +300,11 @@ test('aliases do not amplify reuse scores over independently observed successful
     input: { name: 'repair_b' }, output: { decision: 'reuse' }
   }))];
   const selection = selectEvidenceDrivenReuse({
-    problem: { domain: 'construction' },
-    packages: [admittedPackage('repair_a', digest), admittedPackage('repair_b', otherDigest)],
+    problem: { domain: 'construction', resourceConstraints: { environmentDigest: digest } },
+    packages: [
+      admittedPackage('repair_a', digest),
+      { ...admittedPackage('repair_b', otherDigest), environmentDigest: digest }
+    ],
     receipts
   });
   assert.equal(selection.package.name, 'repair_b');
