@@ -36,7 +36,9 @@ export function creativeRealityFeedback(rows = [], revision = null) {
       });
     }
     const scene = output.applicationState?.sceneDigest ?? output.observation?.sceneDigest;
-    if (row.status !== 'ok' || (laterScene !== undefined && (!laterScene || laterScene !== scene))) {
+    if (row.status !== 'ok' || !Number.isSafeInteger(boundRevision) || boundRevision < 0 ||
+        !/^[a-f0-9]{64}$/.test(scene ?? '') ||
+        (laterScene !== undefined && (!laterScene || laterScene !== scene))) {
       return Object.freeze({
         schema: 'nyaninja/creative-reality-feedback/v1', revision,
         next: 'reobserve_changed_asset', visualQuality: 'not_run',
