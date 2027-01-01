@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectActiveResearchExperiment, verifyActiveResearchSelection, updateActiveResearchPosterior, verifyActiveResearchPosterior } from '../src/reality/active-experiment-selection.mjs';
+import { evaluateResearchDecisionValue, selectActiveResearchExperiment, verifyActiveResearchSelection, updateActiveResearchPosterior, verifyActiveResearchPosterior } from '../src/reality/active-experiment-selection.mjs';
 
 const prior = [
   { hypothesisId: 'hypothesis_a', probability: 0.5 },
@@ -90,4 +90,22 @@ test('posterior replay detects changed evidence, outcome and probability', () =>
   assert.equal(verifyActiveResearchPosterior({ ...receipt, outcomeId: 'outcome_b' }, selection), false);
   assert.equal(verifyActiveResearchPosterior({ ...receipt, posterior: prior }, selection), false);
   assert.equal(verifyActiveResearchPosterior(receipt, selectActiveResearchExperiment({ prior, experiments: [perfect] })), false);
+});
+
+test('decision value distinguishes information from actionable improvement', () => {
+  const actions = [
+    { id: 'action_a', utilities: { hypothesis_a: 1, hypothesis_b: 0 } },
+    { id: 'action_b', utilities: { hypothesis_a: 0, hypothesis_b: 1 } }
+  ];
+  const selection = selectActiveResearchExperiment({ prior, experiments: [weak, perfect] });
+  const result = evaluateResearchDecisionValue({ selection, actions });
+  assert.equal(result.selectedExperimentId, 'perfect_test');
+  assert.equal(result.ranked[0].decisionGain, 0.5);
+  assert.equal(result.changesAuthorized, false);
+  const dominant = [{ id: 'action_a', utilities: { hypothesis_a: 2, hypothesis_b: 2 } }, actions[1]];
+  assert.equal(evaluateResearchDecisionValue({ selection, actions: dominant }).selectedExperimentId, null);
+  const bounded = selectActiveResearchExperiment({ prior, experiments: [weak, perfect], maxCostUnits: 0 });
+  assert.equal(evaluateResearchDecisionValue({ selection: bounded, actions }).selectedExperimentId, 'weak_test');
+  assert.throws(() => evaluateResearchDecisionValue({ selection, actions: [actions[0], actions[0]] }), /DECISION_INVALID/);
+  assert.throws(() => evaluateResearchDecisionValue({ selection: { ...selection, maxCostUnits: 0 }, actions }), /DECISION_INVALID/);
 });
