@@ -452,3 +452,18 @@ test('recently used specialist remains available while older catalog history is 
   assert.ok(focused.includes('recent_specialist'));
   assert.ok(focused.includes('capability_acquire'));
 });
+
+test('duplicate and unavailable hints cannot crowd out authorized evidence hints', () => {
+  const tools = Array.from({ length: 30 }, (_, i) => ({ name: 'probe_' + i }));
+  const options = { goal: 'inspect', mission: { plan: [] } };
+  const clean = focusMissionTools(tools, { ...options, evidenceToolHints: ['probe_28'], skillToolHints: ['probe_29'] });
+  const noisy = focusMissionTools(tools, {
+    ...options,
+    evidenceToolHints: [...Array(30).fill('unavailable'), ...Array(30).fill('probe_28')],
+    skillToolHints: ['probe_29']
+  });
+  assert.deepEqual(noisy.map(tool => tool.name), clean.map(tool => tool.name));
+  assert.equal(noisy.length, tools.length);
+  assert.ok(noisy.every(tool => tools.includes(tool)));
+  assert.ok(noisy.indexOf(tools[29]) < noisy.indexOf(tools[0]));
+});
