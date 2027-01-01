@@ -9,6 +9,7 @@ const after = { sceneDigest: b, workspaceRevision: 2, defects: [], views: [{ vie
 const verdict = (observation, visualQuality) => ({
   sceneDigest: observation.sceneDigest, workspaceRevision: observation.workspaceRevision,
   renderSha256: observation.views.map(v => v.sha256),
+  assessedRenders: observation.views.map(v => ({ view: v.view, sha256: v.sha256 })),
   visualQuality, independentVisualAssessment: visualQuality
 });
 const observation = (id, sceneDigest, metrics) => ({
