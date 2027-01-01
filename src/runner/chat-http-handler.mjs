@@ -73,7 +73,14 @@ export function composeChatDeliveryAnswer(result, { requestUrl = null, projectId
     if (Number.isSafeInteger(remaining) && remaining >= 0 && Number.isSafeInteger(requested) && requested >= 0) {
       answer += '\nÅterstående tillgänglig budget: ' + (remaining / 1e6).toFixed(4) + ' USD. Nästa reservation: ' + (requested / 1e6).toFixed(4) + ' USD.';
     }
-    answer += '\n\nFortsätt samma uppdrag om du vill återuppta arbetet. En reservation är inte samma sak som redan förbrukad kostnad.';
+    if (Number.isSafeInteger(remaining) && remaining >= 0 && Number.isSafeInteger(requested) && requested > remaining) {
+      const gap = requested - remaining;
+      answer += '\nDet saknades ' + (gap / 1e6).toFixed(gap < 100 ? 6 : 4) + ' USD för just den reservationen.';
+      answer += '\n\nSamma steg kan pausas igen om underlaget och budgeten är oförändrade. Fortsätt i samma uppdrag med ett mindre delmål eller när det finns mer utrymme i budgeten.';
+    } else {
+      answer += '\n\nFortsätt samma uppdrag om du vill återuppta arbetet.';
+    }
+    answer += ' En reservation är inte samma sak som redan förbrukad kostnad.';
   } else if (result?.reason === 'SOURCE_NOT_READ') {
     answer = typeof result.answer === 'string' && result.answer.trim()
       ? result.answer
