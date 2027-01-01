@@ -69,26 +69,12 @@ export function projectCreativeMemory({
     return Object.freeze({ ...current, comparison: baseline ? 'compared' : 'no_baseline',
       invalidated: Object.freeze(invalidated), preserved: Object.freeze(preserved) });
   }
-  if (!isRecord(previous) || previous.schema !== CREATIVE_MEMORY_SCHEMA) {
-    return Object.freeze({ ...current, invalidated: Object.freeze([]), preserved: Object.freeze(['identity', 'geometry', 'materials', 'rig', 'animation']) });
-  }
-  const invalidated = [];
-  const preserved = [];
-  const changed = (left, right) => JSON.stringify(left ?? null) !== JSON.stringify(right ?? null);
-  if (changed(previous.geometry, current.geometry) || previous.sceneDigest !== current.sceneDigest) invalidated.push('geometry', 'observations');
-  else preserved.push('geometry');
-  if (changed(previous.materials, current.materials)) invalidated.push('materials');
-  else preserved.push('materials');
-  if (changed(previous.rig, current.rig)) invalidated.push('rig');
-  else preserved.push('rig');
-  if (changed(previous.animation, current.animation)) invalidated.push('animation');
-  else preserved.push('animation');
-  if (previous.identityDigest && current.identityDigest && previous.identityDigest === current.identityDigest) preserved.push('identity');
-  else if (previous.identityDigest !== current.identityDigest) invalidated.push('identity');
+  // Names and counts are descriptive, not evidence of unchanged domain content.
   return Object.freeze({
     ...current,
-    invalidated: Object.freeze([...new Set(invalidated)]),
-    preserved: Object.freeze([...new Set(preserved)])
+    comparison: 'domain_evidence_missing',
+    invalidated: Object.freeze([...DOMAINS, 'observations', 'animationObservation', 'identity']),
+    preserved: Object.freeze([])
   });
 }
 
