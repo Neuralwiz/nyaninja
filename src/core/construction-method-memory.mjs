@@ -664,3 +664,31 @@ export async function ingestVerifiedConstructionCases(library, rows, { environme
   }
   return { stored, methods: library.list().length };
 }
+
+
+// Advisory performance comparison: never extrapolate across an unobserved
+// crossover or treat missing timings as zero. Correctness admission is separate.
+export function compareConstructionPerformance(records, { situation, environmentDigest, now = Date.now() } = {}) {
+  const size = situation?.vertices;
+  if (!Number.isFinite(size) || size <= 0) return { status: 'experiment_required', reason: 'WORKLOAD_UNMEASURED' };
+  const eligible = (Array.isArray(records) ? records : []).filter(record =>
+    assessConstructionMethodReuse(record, { situation, environmentDigest, now }).reusable);
+  if (eligible.length < 2) return { status: 'experiment_required', reason: 'ALTERNATIVES_UNMEASURED' };
+  const profiles = eligible.map(record => {
+    const samples = record.verifiedCases.filter(item =>
+      item.situation.defectClass === situationFromMeasurement(situation).defectClass &&
+      item.situation.thinWall === (situation.thinWall === true) &&
+      item.situation.cavity === (situation.cavity === true) &&
+      Number.isFinite(item.situation.vertices) && item.situation.vertices > 0 &&
+      Number.isFinite(item.cost.elapsedMs) && item.cost.elapsedMs > 0);
+    const lower = samples.filter(item => item.situation.vertices <= size).sort((a,b) => b.situation.vertices-a.situation.vertices)[0];
+    const upper = samples.filter(item => item.situation.vertices >= size).sort((a,b) => a.situation.vertices-b.situation.vertices)[0];
+    if (!lower || !upper) return null;
+    return { identity: record.identity, minMs: Math.min(lower.cost.elapsedMs,upper.cost.elapsedMs), maxMs: Math.max(lower.cost.elapsedMs,upper.cost.elapsedMs) };
+  });
+  if (profiles.some(item => !item)) return { status: 'experiment_required', reason: 'WORKLOAD_OUTSIDE_EVIDENCE' };
+  const winners = profiles.filter(item => profiles.every(other => other === item || item.maxMs < other.minMs));
+  return winners.length === 1
+    ? { status: 'advisory_preference', identity: winners[0].identity, profiles, requiresVerification: true }
+    : { status: 'experiment_required', reason: 'PERFORMANCE_RANGES_OVERLAP', profiles };
+}
