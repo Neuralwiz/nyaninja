@@ -98,3 +98,29 @@ test('Research Memory allows an explicitly justified replication of a prior expe
   assert.equal(memory.nextIteration.ranked[0].previouslyExecuted, false);
   assert.equal(memory.nextIteration.ranked[0].admission, 'proposed');
 });
+
+test('research memory rejects replay across different cycle IDs', () => {
+  const plan = planAutonomousResearch(planInput);
+  const receipt = independentlyVerifyResearchResult({ plan, experimentId: 'thermal-test',
+    observations: [{ metric: 'thermal_margin', value: 7, unit: 'C', evidenceRef: 'measured-data' }],
+    evaluatorId: 'independent-checker' });
+  assert.throws(() => compileResearchMemory({ question: plan.question,
+    cycles: ['cycle-001','cycle-002'].map(cycleId => ({ cycleId, planSha256: plan.receiptSha256,
+      verificationReceipts: [JSON.parse(JSON.stringify(receipt))] })),
+    budget: { maxCostUnits: 2, maxExperiments: 2 } }), /RESEARCH_MEMORY_RECEIPT_DUPLICATE/);
+});
+
+test('research memory enforces cumulative cost and skips unaffordable candidates', () => {
+  const input = { question: planInput.question, cycles: [],
+    knowledgeGaps: [{ id: 'margin-gap', question: 'What is the margin?', reason: 'Missing measurement.',
+      requiredEvidence: ['thermal_margin'], priority: 5 }],
+    candidates: [['test-a',6],['test-b',6],['test-c',4]].map(([id,costUnits]) => ({
+      id, costUnits, question: 'Measure margin.', method: 'Run offline measurement.',
+      targetsGapIds: ['margin-gap'], discriminates: ['baseline','revised'], executionClass: 'offline' })),
+    budget: { maxCostUnits: 10, maxExperiments: 3 } };
+  const memory = compileResearchMemory(input);
+  assert.deepEqual(memory.nextIteration.selected, ['test-c','test-a']);
+  assert.equal(memory.nextIteration.ranked.filter(row => memory.nextIteration.selected.includes(row.id))
+    .reduce((sum,row) => sum + row.costUnits,0), 10);
+  assert.deepEqual(compileResearchMemory({ ...input, budget: { maxCostUnits: 0, maxExperiments: 3 } }).nextIteration.selected, []);
+});
