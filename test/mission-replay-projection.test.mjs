@@ -262,3 +262,25 @@ test('nested evidence mission identity takes precedence over a run-scoped missio
   assert.equal(evidenceMission.journalEntryCount, 1);
   assert.equal(runMission.journalEntryCount, 0);
 });
+
+test('Verified replay attaches historical Linux measurements to their own receipt only', async () => {
+  const runtime = await journalWithEntries();
+  await runtime.journal.append({
+    kind: 'tool', name: 'computer_observe', status: 'ok',
+    input: { missionId: 'mission-alpha' },
+    output: {
+      schema: 'nyaninja/linux-computer-observation/v1', digest: 'c'.repeat(64),
+      cpuSlots: 2, availableMemoryBytes: 1200, diskFreeBytes: 40, diskTotalBytes: 80,
+      jobs: [{ name: 'private-job' }], hostname: 'private-host', restoredFromSnapshot: true
+    }
+  });
+  const snapshot = await runtime.getMissionReplaySnapshot({ missionId: 'mission-alpha' });
+  const item = snapshot.items.at(-1);
+  assert.equal(item.laboratory.source, 'recorded_observation');
+  assert.equal(item.laboratory.restoredFromSnapshot, true);
+  assert.equal(item.laboratory.workspaceRevision, null);
+  assert.equal(item.laboratory.cpuSlots, 2);
+  assert.equal(item.outcomeVerification, 'not_asserted');
+  assert.equal(snapshot.items.filter(i => i.laboratory).length, 1);
+  assert.doesNotMatch(JSON.stringify(snapshot), /private-job|private-host/);
+});
