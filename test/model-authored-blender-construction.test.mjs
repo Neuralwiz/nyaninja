@@ -45,16 +45,17 @@ test('catalog and repair no longer force vault, lantern or brown bark defaults',
   assert.doesNotMatch(catalog.note, /skeleton\/chain\/payload/);
   assert.equal(blenderOperationExample().operations.some(item => item.args?.style === 'organic_fissured'), false);
   const observation = {
-    sceneDigest: 'b'.repeat(64),
+    sceneDigest: 'b'.repeat(64), workspaceRevision: 1,
     objects: [{ name: 'Hull', type: 'MESH', materials: ['Paint'], scale: [1, 1, 1] }]
   };
   const grounded = groundVisualDefects({
     defects: [{ kind: 'flat_surface_response', object: 'Hull', view: 'front' }],
-    observation
+    observation, workspaceRevision: 1
   });
   const repair = proposeTargetedRepairs({ grounded, observation });
   assert.equal(repair.operations.some(item => item.op === 'apply_surface_material' && item.args?.style === 'organic_fissured'), false);
-  assert.equal(repair.operations.some(item => item.op === 'add_material' && item.args?.object === 'Hull'), true);
+  assert.equal(repair.operations.length, 0);
+  assert.ok(repair.investigations.some(item => item.kind === 'flat_surface_response' && item.object === 'Hull' && item.preserveUnaffected === true));
 });
 
 test('authored operations win over discovered composition and isolated scripts stay sandboxed', async () => {
