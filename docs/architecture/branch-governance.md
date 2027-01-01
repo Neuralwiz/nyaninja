@@ -14,6 +14,14 @@ NyaNinja delivers a verified change through one short-lived work branch and one 
 
 Temporary work branches exist for isolation. Each work branch has an owner, a purpose and a retirement condition: merge or close of its single pull request. Reuse an existing active branch or pull request instead of opening a competing implementation of the same capability.
 
+## Single active integration lane (mandatory)
+
+Maintain at most one active maintainer integration PR repository-wide, including drafts. This is a repository-wide limit, not one PR per capability or agent. The owner designates the active PR; initially #961. All maintainers and authorized development agents coordinate through that branch. Existing extra PRs are a consolidation backlog, not permission to start new work.
+
+Before creating a branch or PR, enumerate open PRs and identify the active lane. If one exists, reuse it for coherent changes and queue unrelated work. If the lane is ambiguous, stop new PR creation until resolved. Consolidate existing PRs only after checking unique commits, conflicts, dependencies and security constraints; preserve recoverable heads before closing superseded PRs. Never close or delete unique work blindly.
+
+Use small independently revertible commits, batch related changes where practical, and run targeted checks during development. A newer commit may supersede pending CI; only the final exact head may be merged after all required checks and owner authorization. Finish the current coherent delivery before opening the next lane. Emergency parallel work requires explicit owner authorization and a documented retirement plan. Runtime mission writeback remains subject to its existing approval boundary; do not bypass it or silently fold unrelated mission changes into maintainer work.
+
 ## Integration rules
 
 1. Check open pull requests against `main` before creating a new branch.
