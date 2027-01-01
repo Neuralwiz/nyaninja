@@ -637,19 +637,20 @@ export async function ingestVerifiedConstructionCases(library, rows, { environme
     const histories = library.list().filter(item => item.methodId === methodId && item.environmentDigest === environmentDigest && item.version === '1.0.0' && item.technique === cases[0].technique && digestValue(identityBody(item)) === item.identity && digestValue(evidenceBody(item)) === item.evidenceDigest);
     const existing = histories.slice().sort((a,b) => Date.parse(b.storedAt) - Date.parse(a.storedAt))[0];
     const merged = [];
-    for (const history of histories) for (const item of history.verifiedCases) {
-      if (!merged.some(prior => prior.object === item.object && prior.caseId === item.caseId)) merged.push(item);
-    }
-    for (const item of cases) {
-      if (!merged.some(prior => prior.object === item.object && prior.caseId === item.caseId)) merged.push(item);
+    const seen = new Set();
+    for (const item of [...histories.flatMap(history => history.verifiedCases), ...cases]) {
+      const key = JSON.stringify([item.object, item.caseId]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(item);
     }
     const record = createConstructionMethodRecord({
       methodId,
       technique: cases[0].technique,
       environmentDigest,
       verifiedCases: merged,
-      knownFailures: existing?.knownFailures ?? [],
-      lessons: existing?.lessons ?? [],
+      knownFailures: [...new Map(histories.flatMap(history => history.knownFailures ?? []).map(item => [JSON.stringify([item.object,item.reason]),item])).values()],
+      lessons: [...new Map(histories.flatMap(history => history.lessons ?? []).map(item => [JSON.stringify([item.claim,item.status,item.measurement]),item])).values()],
       quality: cases.at(-1).quality,
       cost: cases.at(-1).cost,
       origin: origin ?? existing?.origin ?? null
