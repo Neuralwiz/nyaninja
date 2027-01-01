@@ -304,9 +304,20 @@ async function handleDelegatedMcp(request, env) {
   const rpc = (result, error = null) => response(200, {
     jsonrpc: '2.0', id, ...(error ? { error } : { result })
   });
+  if (body?.jsonrpc !== '2.0' || typeof method !== 'string') {
+    return rpc(null, { code: -32600, message: 'INVALID_REQUEST' });
+  }
+  if (method === 'notifications/initialized' &&
+      !Object.hasOwn(body, 'id')) {
+    return new Response(null, { status: 202 });
+  }
+  if (method === 'ping') return rpc({});
   if (method === 'initialize') {
+    const supported = ['2024-11-05', '2025-03-26'];
+    const requested = body?.params?.protocolVersion;
     return rpc({
-      protocolVersion: '2024-11-05',
+      protocolVersion: supported.includes(requested)
+        ? requested : '2024-11-05',
       capabilities: { tools: {} },
       serverInfo: { name: 'nyaninja-delegated-intelligence', version: '1.0.0' }
     });
@@ -318,6 +329,20 @@ async function handleDelegatedMcp(request, env) {
         { name: 'nyaninja.replay', description: 'Read durable Mission replay and outcome verification.', inputSchema: { type: 'object', required: ['projectId', 'missionId'] } },
         { name: 'nyaninja.credits', description: 'Read remaining delegated grant budget or owner credits.', inputSchema: { type: 'object', required: ['projectId'] } },
         { name: 'nyaninja.workspace.list', description: 'List project workspace files.', inputSchema: { type: 'object', required: ['projectId'] } },
+        {
+          name: 'nyaninja.workspace.read',
+          description: 'Read a project workspace file without model inference. Returns content, version, SHA-256 and truncation status.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              projectId: { type: 'string', pattern: '^[a-f0-9]{32}$' },
+              path: { type: 'string', minLength: 1, maxLength: 1024 },
+              version: { type: 'integer', minimum: 1 }
+            },
+            required: ['projectId', 'path'],
+            additionalProperties: false
+          }
+        },
         { name: 'nyaninja.mirror', description: 'Read a signal-only evidence packet for a Mission. Never grants permission.', inputSchema: { type: 'object', required: ['projectId', 'missionId'] } },
         { name: 'nyaninja.friction.submit', description: 'Submit an untrusted friction observation bound to Mission journal receipts. Does not grant permission.', inputSchema: { type: 'object', required: ['projectId', 'missionId', 'kind', 'claim', 'citedReceipts'] } }
       ]
@@ -371,6 +396,30 @@ async function handleDelegatedMcp(request, env) {
         { method: 'GET', headers }
       ), env);
       return rpc({ content: [{ type: 'text', text: await listed.text() }] });
+    }
+    if (name === 'nyaninja.workspace.read') {
+      if (!/^[a-f0-9]{32}$/.test(args.projectId ?? '') ||
+          typeof args.path !== 'string' ||
+          !args.path.length || args.path.length > 1024 ||
+          (args.version !== undefined &&
+            (!Number.isSafeInteger(args.version) || args.version < 1))) {
+        return rpc(null, { code: -32602, message: 'INVALID_ARGUMENTS' });
+      }
+      const target = new URL(
+        '/v1/projects/' + args.projectId + '/workspace/file',
+        request.url
+      );
+      target.searchParams.set('path', args.path);
+      if (args.version !== undefined) {
+        target.searchParams.set('version', String(args.version));
+      }
+      const read = await handleRepairControlRequest(
+        new Request(target, { method: 'GET', headers }), env
+      );
+      return rpc({
+        isError: !read.ok,
+        content: [{ type: 'text', text: await read.text() }]
+      });
     }
     if (name === 'nyaninja.mirror') {
       const mirrored = await handleRepairControlRequest(new Request(
