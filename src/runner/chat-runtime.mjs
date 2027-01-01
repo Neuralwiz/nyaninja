@@ -1,3 +1,4 @@
+import { batchMeasurements } from '../core/laboratory-replay.mjs';
 import { composeConstructionRequirements } from '../core/creative-identity.mjs';
 import { chatNextStep, compactProjectOutcomeForChat, latestProjectBuild, mutationsNeedProjectBuild, projectMutation, summarizeProjectOutcome } from './project-outcome.mjs';
 import { loadPriorMissionReceipts, loadVerifiedExperienceReceipts, mergeHistoricalReceipts, loadMissionCapabilityChargeReceipts } from '../core/mission-run-continuity.mjs';
@@ -2942,6 +2943,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           ' against workspace revision ' + String(output?.workspaceRevision ?? 'unknown') + '. Read-only; no source files were changed.\n' +
           JSON.stringify({
             status: output?.status, mode: output?.mode,
+            telemetry: batchMeasurements(output),
             commands: (output?.commands ?? []).map(item => ({
               id: item.id, command: item.command, exitCode: item.exitCode, success: item.success,
               stdout: String(item.stdout ?? '').slice(0, 2500), stderr: String(item.stderr ?? '').slice(0, 1500),
@@ -2951,6 +2953,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       }],
       toReceiptOutput: ({ output }) => ({
         schema: output?.schema ?? 'nyaninja/terminal-batch-result/v1',
+        telemetry: batchMeasurements(output),
         status: output?.status ?? 'unknown', workspaceRevision: output?.workspaceRevision ?? null,
         commands: (output?.commands ?? []).map(item => ({
           id: item.id, command: item.command, exitCode: item.exitCode, success: item.success,

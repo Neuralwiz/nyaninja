@@ -1,3 +1,4 @@
+import { laboratoryReplay } from './laboratory-replay.mjs';
 import { resolveJournalEntryMissionId } from './mission-scope.mjs';
 import { composeMissionOutcomeVerification, findDeliveredResultDigest } from './mission-outcome-verification.mjs';
 import { toolCallSubject } from './tool-subject.mjs';
@@ -146,6 +147,7 @@ export async function createMissionReplaySnapshot({
     }
     const diagnostic = sourceDiagnostic(entry) ?? costCeilingDiagnostic(entry) ?? toolFailureDiagnostic(entry);
     const telemetry = modelTelemetryProjection(entry);
+    const laboratory = laboratoryReplay(entry);
     return Object.freeze({
       id: entry.runId + ':' + entry.seq + ':' + entry.hash,
       runId: entry.runId,
@@ -163,6 +165,7 @@ export async function createMissionReplaySnapshot({
       outcomeVerification: 'not_asserted',
       ...(entry.kind === 'tool' ? { subject: toolCallSubject(entry.name, entry.input ?? {}) } : {}),
       ...(diagnostic ? { diagnostic } : {}),
+      ...(laboratory ? { laboratory } : {}),
       ...(telemetry ? { telemetry } : {})
     });
   });
