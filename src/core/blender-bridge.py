@@ -3509,6 +3509,8 @@ def op_measure_features(args):
         fail("BLENDER_SDF_SOURCE_MISSING")
     return {
         "name": obj.name,
+        "sceneDigest": scene_observation()["sceneDigest"],
+        "meshIdentity": measured_mesh_identity(obj),
         "featureReport": geom.measure_feature_report(obj),
         "coverage": geom.measure_surface_coverage(obj),
         "visualQuality": "not_run"
@@ -3528,6 +3530,8 @@ def op_measure_coverage(args):
     deviation = geom.measure_mesh_to_field_deviation(obj)
     return {
         "name": obj.name,
+        "sceneDigest": scene_observation()["sceneDigest"],
+        "meshIdentity": measured_mesh_identity(obj),
         "coverage": coverage,
         "deviation": deviation,
         "visualQuality": "not_run"
