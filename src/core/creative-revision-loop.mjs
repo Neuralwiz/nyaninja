@@ -29,13 +29,22 @@ export function formulateCreativeRepairHypothesis({ defect = null, repair = null
     });
   }
   const operation = Array.isArray(repair?.operations) ? repair.operations[0] : null;
+  const investigation = Array.isArray(repair?.investigations) ? repair.investigations.find(item =>
+    item.kind === defect.kind && item.object === (defect.object ?? null) &&
+    item.parent === (defect.parent ?? null) && item.bone === (defect.bone ?? null) &&
+    item.view === (defect.view ?? null) && item.sceneDigest === defect.sceneDigest &&
+    item.workspaceRevision === defect.workspaceRevision) ?? null : null;
   return Object.freeze({
     schema: 'nyaninja/creative-repair-hypothesis/v1',
-    id: digest({ kind: defect.kind, object: defect.object ?? null, view: defect.view ?? null }).slice(0, 16),
+    id: digest({ kind: defect.kind, object: defect.object ?? null, parent: defect.parent ?? null,
+      bone: defect.bone ?? null, view: defect.view ?? null, sceneDigest: defect.sceneDigest ?? null,
+      workspaceRevision: defect.workspaceRevision ?? null, intervention: operation }).slice(0, 16),
     defect: defect.kind,
     object: defect.object ?? null,
-    hypothesis: 'A targeted ' + (operation?.op ?? 'inspect') + ' on ' + (defect.object ?? 'the bound object') +
-      ' should reduce ' + defect.kind + ' without regenerating unaffected work.',
+    hypothesis: operation ? 'A targeted ' + operation.op + ' on ' + (defect.object ?? 'the bound object') +
+      ' should reduce ' + defect.kind + ' without regenerating unaffected work.' : null,
+    investigation,
+    next: operation ? 'test_intervention' : investigation ? 'formulate_and_test_intervention' : 'obtain_grounded_evidence',
     intervention: operation,
     preserveUnaffected: true,
     falsifiers: Object.freeze([
@@ -43,7 +52,7 @@ export function formulateCreativeRepairHypothesis({ defect = null, repair = null
       'Unaffected objects change',
       'Scene digest is unbound'
     ]),
-    status: 'open'
+    status: operation ? 'open' : 'not_run'
   });
 }
 
