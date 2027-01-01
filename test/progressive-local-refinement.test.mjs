@@ -239,7 +239,7 @@ test('failed local refinement restores the original shared mesh', { skip: !blend
       'finally:',
       '    geom._outside_vertices_preserved = check',
       'result = {"failed": failed, "originalRestored": obj.data == original, "sharedRestored": other.data == original, "coordinatesPreserved": before == [tuple(v.co) for v in original.vertices]}'
-    ].join('\\n');
+    ].join('\n');
     const ran = await runner.run({ schema: 'nyaninja/blender-bridge-request/v1', resetScene: true,
       operations: [{ op: 'run_isolated_script', args: { path: 'assets/application/scripts/rollback.py', source } }] });
     assert.equal(ran.status, 'ok', JSON.stringify(ran).slice(0, 600));
@@ -259,7 +259,7 @@ test('spatial preservation agrees with exhaustive float64 reference', { skip: !b
       'def reference(a,b):',
       '    return all(len(b) and float(np.min(np.linalg.norm(b-p,axis=1))) <= 1e-6 for p in a)',
       'result = {"matches": [geom._outside_vertices_preserved(a,b) == reference(a,b) for a,b in cases]}'
-    ].join('\\n');
+    ].join('\n');
     const ran = await runner.run({ schema: 'nyaninja/blender-bridge-request/v1', resetScene: true,
       operations: [{ op: 'run_isolated_script', args: { path: 'assets/application/scripts/spatial.py', source } }] });
     assert.equal(ran.status, 'ok', JSON.stringify(ran).slice(0,600));
@@ -283,7 +283,7 @@ test('projection identity rejects edited geometry, transforms and unbound legacy
       'del obj["nyaninjaProjectionIdentity"]',
       'legacy = geom.projection_source_status(obj)["applicable"]',
       'result = {"initial": initial, "edited": edited, "transformed": transformed, "legacy": legacy}'
-    ].join('\\n');
+    ].join('\n');
     const ran = await runner.run({ schema: 'nyaninja/blender-bridge-request/v1', resetScene: true,
       operations: [{ op: 'add_sdf_mesh', args: { name: 'Body', resolution: 12, smoothK: 0, tolerance: 0, primitives: [{ kind: 'sphere', center: [0,0,0], radius: 0.5 }] } },
         { op: 'run_isolated_script', args: { path: 'assets/application/scripts/projection_identity.py', source } }] });
