@@ -1304,13 +1304,20 @@ export function createApplicationBridgeTools({
             await pruneExperimentCandidateFiles(projectCoordinator, localBlender, leading?.candidateBlend ?? null, fence());
           }
           const selected = selectCandidate(plan, rows);
-          const comparisonIncomplete = !selected && rows.some(row => row.feasible);
+          const missingMeasurements = rows.flatMap(row => {
+            const missing = new Set(row.missingMetrics ?? []);
+            if (row.feasible) for (const rule of [plan.objective, ...plan.tieBreakers]) {
+              if (!Number.isFinite(row.metrics?.[rule.metric])) missing.add(rule.metric);
+            }
+            return [...missing].map(metric => ({ candidate: row.id, metric }));
+          });
+          const comparisonIncomplete = !selected && (rows.some(row => row.feasible) || missingMeasurements.length > 0);
           experimentReport = {
             schema: 'nyaninja/construction-experiment/v1',
             status: selected ? 'selected' : comparisonIncomplete ? 'comparison_incomplete' : 'no_feasible_candidate',
             baseSceneDigest: baseObservation?.sceneDigest ?? null,
             objective: plan.objective, invariants: plan.invariants, tieBreakers: plan.tieBreakers,
-            selected: selected?.id ?? null, candidates: rows, visualQuality: 'not_run'
+            selected: selected?.id ?? null, candidates: rows, missingMeasurements, visualQuality: 'not_run'
           };
           candidateImages = candidateImages.slice(0, 8);
           if (!selected || !plan.commit) {
