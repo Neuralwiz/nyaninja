@@ -43,6 +43,14 @@ export function createAutonomousResearchTool({ emit } = {}) {
           throw new Error('RESEARCH_DECISION_VERIFICATION_FAILED');
         decisionAdvice = { selection, decision, changesAuthorized: false };
       }
+      if (decisionAdvice) {
+        emit({ type: 'mission.research_decision_advised', status: 'observed',
+          researchPlanSha256: plan.receiptSha256,
+          selectionReceiptSha256: decisionAdvice.selection.receiptSha256,
+          decisionReceiptSha256: decisionAdvice.decision.receiptSha256,
+          recommendedExperimentId: decisionAdvice.decision.decision.selectedExperimentId,
+          changesAuthorized: false });
+      }
       emit({ type: 'mission.autonomous_research_proposed', status: 'observed',
         receiptSha256: plan.receiptSha256, receipt });
       return decisionAdvice ? { ...receipt, decisionAdvice } : receipt;
