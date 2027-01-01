@@ -501,6 +501,7 @@ export class NyaNinjaExecutionAgent extends Agent {
         (telemetry.diskPerTaskBytes !== undefined && (!Number.isSafeInteger(telemetry.diskPerTaskBytes) || telemetry.diskPerTaskBytes < 1)) ||
         typeof telemetry.runtimeId !== "string" || !telemetry.runtimeId ||
         !Number.isSafeInteger(telemetry.observedAtMs) ||
+        telemetry.observedAtMs > Date.now() ||
         Date.now() - telemetry.observedAtMs > 15_000) {
       throw new Error("EXECUTION_CAPACITY_TELEMETRY_INVALID");
     }
@@ -524,7 +525,8 @@ export class NyaNinjaExecutionAgent extends Agent {
         cached?.schema === TOOLCHAIN_CACHE_SCHEMA &&
         Array.isArray(cached.toolchain) && cached.toolchain.length > 0 && cached.toolchain.length <= 12 &&
         requiredToolchain.every(name => cached.toolchain.some(tool => tool?.name === name)) &&
-        (!cached.containerInstanceId || cached.containerInstanceId === instanceForReuse?.instanceId);
+        typeof cached.containerInstanceId === "string" && cached.containerInstanceId.length > 0 &&
+        cached.containerInstanceId === instanceForReuse?.instanceId;
       await this.flushContainerSnapshot();
       const observed = JSON.parse(await runPython(container, COMPUTER_OBSERVE_SCRIPT, reuseToolchain ? { toolchain: cached.toolchain } : {}));
       if (observed?.schema !== "nyaninja/linux-computer-observation/v1" ||
