@@ -146,6 +146,16 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
   const operations = [];
   const investigations = [];
   const used = new Set();
+  // All connection constraints on a child share the same starting geometry.
+  // Multiple parents require a joint experiment, not sequential absolute moves.
+  const parentsByObject = new Map();
+  for (const defect of defects) {
+    if (defect.kind !== 'unnatural_connection' || !defect.object || !defect.parent ||
+        defect.sceneDigest !== observation?.sceneDigest ||
+        defect.workspaceRevision !== observation?.workspaceRevision) continue;
+    if (!parentsByObject.has(defect.object)) parentsByObject.set(defect.object, new Set());
+    parentsByObject.get(defect.object).add(defect.parent);
+  }
   for (const defect of defects) {
     if (!/^[a-f0-9]{64}$/.test(defect.sceneDigest ?? '') || defect.sceneDigest !== observation?.sceneDigest ||
         !Number.isSafeInteger(defect.workspaceRevision) || defect.workspaceRevision < 0 ||
@@ -155,7 +165,7 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
       defect.parent ?? null, defect.bone ?? null, defect.view ?? null]);
     if (used.has(key)) continue;
     used.add(key);
-    if (defect.kind === 'unnatural_connection') {
+    if (defect.kind === 'unnatural_connection' && (parentsByObject.get(defect.object)?.size ?? 0) <= 1) {
       const correction = measuredConnectionMove(defect, observation);
       if (correction) {
         operations.push(correction);
@@ -168,6 +178,9 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
       object: defect.object ?? null, parent: defect.parent ?? null,
       bone: defect.bone ?? null, view: defect.view ?? null,
       sceneDigest: defect.sceneDigest, workspaceRevision: defect.workspaceRevision,
+      ...(defect.kind === 'unnatural_connection' && (parentsByObject.get(defect.object)?.size ?? 0) > 1 ? {
+        jointConstraintParents: Object.freeze([...parentsByObject.get(defect.object)].sort())
+      } : {}),
       next: 'formulate_and_test_intervention',
       preserveUnaffected: true
     }));
