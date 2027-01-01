@@ -24,7 +24,7 @@ const REPAIRABLE = Object.freeze({
 function namedMesh(meshes, defect) {
   if (typeof defect.object === 'string') {
     const match = meshes.find(item => item.name === defect.object);
-    if (match) return match;
+    return match ?? null;
   }
   if (Array.isArray(defect.objects)) {
     for (const name of defect.objects) {
@@ -129,7 +129,7 @@ export function groundVisualDefects({
       animationChannels: Object.freeze(actions.filter(item => !isMotion || item.name === defect.plantTrial?.action).flatMap(item => Array.isArray(item.channels) ? item.channels : []).slice(0, 16)),
       lights: Object.freeze(lights.slice(0, 8)),
       camera: renders.find(item => item.view === defect.view)?.camera ?? observation?.activeCamera ?? null,
-      renderSha256: renders.find(item => item.view === defect.view)?.sha256 ?? renders[0]?.sha256 ?? null,
+      renderSha256: renders.find(item => item.view === defect.view)?.sha256 ?? null,
       preservedObjects: meshes.filter(item => item.name !== mesh?.name).map(item => item.name).slice(0, 16)
     }));
   }
