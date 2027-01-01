@@ -585,7 +585,7 @@ async function assetRevisionLineageFromStore({ coordinator, projectId, assetIds,
 /** One signed evidence entry per real playtest. Historical entries can be
  * baselines only, never evidence of the current revision. */
 export async function observeGameBuild({ build, contract, fence, journal, coordinator, previous = [],
-  currentAssetDigest, isAvailable, emit }) {
+  rollbackRetestBaseline = null, currentAssetDigest, isAvailable, emit }) {
   const ledger = boundGameLedger(build);
   const manifest = build.artifactManifest;
   const revision = build.workspaceRevision;
@@ -647,6 +647,14 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
   for (const row of history.slice(-16).reverse()) {
     const prior = await read(row);
     if (!prior || prior.revision >= revision || prior.artifactDigest === candidate.artifactDigest) continue;
+    // A restore must be judged against the authenticated control it restored.
+    // Never fall back to the rejected experiment when that control is absent.
+    if (rollbackRetestBaseline) {
+      if (prior.revision !== rollbackRetestBaseline.revision ||
+          prior.artifactDigest !== rollbackRetestBaseline.artifactDigest) continue;
+      baseline = prior;
+      break;
+    }
     if (prior.claims.every(c => c.status === 'proven')) { baseline = prior; break; }
     baseline ??= prior;
   }

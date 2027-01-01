@@ -485,17 +485,19 @@ export function selectGeometryAlgorithms({
   graphCompilerAvailable = true,
   constructionMethods = [],
   environmentDigest = null,
-  partSituations = null
+  partSituations = null,
+  authoredSkeleton = null
 } = {}) {
   const derived = deriveCreativeRequirements(requirements);
   const structural = derived.structural;
   const ops = new Set(Array.isArray(blenderOperations) ? blenderOperations : []);
   const geometry = deriveCreativeGeometryStructure(requirements);
+  const authoredSwept = authoredSkeleton != null && blenderAvailable && ops.has('add_sdf_mesh');
   const selected = structural.parts.map(part => {
     const geometryPart = geometry.parts.find(item => item.id === part.id || item.role === part.name);
     const baseline = partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable, geometryPart });
     const situation = partSituation(part, geometryPart, partSituations?.[part.name] ?? partSituations?.[part.id] ?? null);
-    const decision = decidePartOperation({
+    const decision = authoredSwept ? { operation: 'add_sdf_mesh', reason: 'OPERATOR_AUTHORED_SWEPT_METHOD', methodId: null, applicability: null, reusedMethod: false } : decidePartOperation({
       baseline,
       constructionMethods,
       environmentDigest,
@@ -669,7 +671,8 @@ export function selectCreativeConstructionMethod({
   algorithmSteps = [],
   constructionMethods = [],
   environmentDigest = null,
-  partSituations = null
+  partSituations = null,
+  authoredSkeleton = null
 } = {}) {
   const text = String(requirements ?? '');
   const intent = projectCreativeProductionIntent({ requirements: text });
@@ -699,14 +702,16 @@ export function selectCreativeConstructionMethod({
     graphCompilerAvailable,
     constructionMethods,
     environmentDigest,
-    partSituations
+    partSituations,
+    authoredSkeleton
   });
   const composition = planCreativeConstructionComposition({
     requirements: text,
     structure,
     blenderOperations,
     algorithmSteps,
-    geometryAlgorithms: geometryAlgorithms.parts
+    geometryAlgorithms: geometryAlgorithms.parts,
+    authoredSkeleton
   });
   const candidates = candidateMethods({
     blenderAvailable,
@@ -735,6 +740,9 @@ export function selectCreativeConstructionMethod({
     visualQuality: 'not_run',
     creativeComputeAvailable: creativeComputeAvailable === true
   };
+  if (authoredSkeleton != null && (!blenderAvailable || composition.executableOperations?.status !== 'ready')) {
+    return Object.freeze({ ...base, method: null, status: 'not_run', reason: composition.executableOperations?.reason ?? 'AUTHORED_SWEEP_NOT_COMPILED', regenerateEntireAsset: false });
+  }
   if (priorCandidateValid && defects.length && blenderAvailable) {
     return Object.freeze({
       ...base,

@@ -495,6 +495,92 @@ function sweepSeries(count, start, mid, end) {
   });
 }
 
+/**
+ * Treat Operator-authored sweep sections as geometry evidence, never as a hint
+ * to reconstruct a fixed creature layout. Fail closed on incomplete or
+ * unbound geometry; no implicit supports, tentacles or decorative detail.
+ * Validation does not constitute a Blender or visual-quality verdict.
+ */
+export function validateAuthoredSweepSkeleton(geometry, authored) {
+  const refuse = reason => Object.freeze({ status: 'not_run', reason, plan: null });
+  const parts = Array.isArray(geometry?.parts) ? geometry.parts : [];
+  const sweeps = authored?.sweeps;
+  if (!parts.length || !Array.isArray(sweeps) || sweeps.length < 1 || sweeps.length > 16) {
+    return refuse('AUTHORED_SWEEPS_MISSING_OR_OUT_OF_BOUNDS');
+  }
+  const finitePoint = point => Array.isArray(point) && point.length === 3 &&
+    point.every(v => Number.isFinite(v) && Math.abs(v) <= 10000);
+  const finiteRadius = value => Number.isFinite(value) && value > 0 && value <= 1000;
+  const finiteSeries = (values, count, positive = false) => values === undefined ||
+    (Array.isArray(values) && values.length === count &&
+      values.every(v => Number.isFinite(v) && (positive ? v > 0 : true) && Math.abs(v) <= 1000));
+  const names = new Set();
+  const counts = new Map(parts.map(part => [String(part.id ?? part.role), 0]));
+  const normalized = [];
+  for (const sweep of sweeps) {
+    if (sweep?.kind !== 'sweep' || typeof sweep.name !== 'string' || !sweep.name.trim() ||
+        names.has(sweep.name) || !Array.isArray(sweep.points) || sweep.points.length < 3 ||
+        sweep.points.length > 256 || !sweep.points.every(finitePoint) ||
+        !Array.isArray(sweep.radii) || sweep.radii.length !== sweep.points.length ||
+        !sweep.radii.every(finiteRadius) ||
+        !finiteSeries(sweep.eccentricities, sweep.points.length, true) ||
+        !finiteSeries(sweep.profiles, sweep.points.length, true) ||
+        !finiteSeries(sweep.twists, sweep.points.length) ||
+        (sweep.smoothK !== undefined && (!Number.isFinite(sweep.smoothK) || sweep.smoothK < 0 || sweep.smoothK > 1))) {
+      return refuse('AUTHORED_SWEEP_INVALID_GEOMETRY');
+    }
+    const match = parts.find(part => String(part.id ?? part.role) === String(sweep.semanticId ?? sweep.name) ||
+      (sweep.semanticId == null && (sweep.name === part.role || (part.count > 1 &&
+        Array.from({ length: part.count }, (_, i) => instanceName(part.role, i, part.count)).includes(sweep.name)))));
+    if (!match) return refuse('AUTHORED_SWEEP_UNBOUND_PART');
+    const key = String(match.id ?? match.role);
+    counts.set(key, counts.get(key) + 1);
+    names.add(sweep.name);
+    normalized.push({
+      kind: 'sweep', name: sweep.name,
+      semanticId: key,
+      points: sweep.points.map(point => [...point]),
+      radii: [...sweep.radii],
+      ...(sweep.eccentricities === undefined ? {} : { eccentricities: [...sweep.eccentricities] }),
+      ...(sweep.profiles === undefined ? {} : { profiles: [...sweep.profiles] }),
+      ...(sweep.twists === undefined ? {} : { twists: [...sweep.twists] }),
+      ...(sweep.smoothK === undefined ? {} : { smoothK: sweep.smoothK })
+    });
+  }
+  if (parts.some(part => {
+    const seen = counts.get(String(part.id ?? part.role)) ?? 0;
+    const required = part.count ?? 1;
+    return seen < required || (part.countMode === 'exact' && seen !== required);
+  })) return refuse('AUTHORED_SWEEP_PART_COVERAGE_INCOMPLETE');
+  const resolution = authored.resolution ?? 32;
+  const maxVertices = authored.maxVertices ?? 10000;
+  const smoothK = authored.smoothK ?? 0.05;
+  if (!Number.isInteger(resolution) || resolution < 12 || resolution > 256 ||
+      !Number.isInteger(maxVertices) || maxVertices < 100 || maxVertices > 50000 ||
+      !Number.isFinite(smoothK) || smoothK < 0 || smoothK > 1) {
+    return refuse('AUTHORED_SWEEP_RESOURCE_BOUNDS_INVALID');
+  }
+  const joins = authored.joins ?? [];
+  if (!Array.isArray(joins) || joins.length > 32 || !joins.every(finitePoint)) {
+    return refuse('AUTHORED_SWEEP_INVALID_JOINS');
+  }
+  const coreCenter = authored.coreCenter ?? normalized[0].points[Math.floor(normalized[0].points.length / 2)];
+  if (!finitePoint(coreCenter)) return refuse('AUTHORED_SWEEP_INVALID_CENTER');
+  const fusedParts = normalized.map(sweep => ({
+    name: sweep.name, semanticId: sweep.semanticId,
+    points: [sweep.points[Math.floor(sweep.points.length / 2)]],
+    radii: [sweep.radii[Math.floor(sweep.radii.length / 2)]]
+  }));
+  return Object.freeze({
+    status: 'ready',
+    plan: Object.freeze({
+      sweeps: normalized, fusedParts, joins: joins.map(point => [...point]),
+      coreCenter: [...coreCenter], resolution, maxVertices, smoothK,
+      source: 'operator_authored', recipeUsed: false
+    })
+  });
+}
+
 function appendageRootFlare(parentRadius, shaftRadius, glance) {
   const flare = Math.min(parentRadius * 0.92, shaftRadius * (1.42 + 0.1 * glance));
   return round3(Math.max(shaftRadius * 1.3, flare));
@@ -904,8 +990,54 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
   return { sweeps: primitives, fusedParts, joins, coreCenter: corePoints[1], smoothK: 0.05, resolution: 32 };
 }
 
-function compileSweptSkeletonOperations(geometry, selected, lod, requirements = '') {
-  const plan = deriveSweepSkeleton(geometry, requirements);
+function compileSweptSkeletonOperations(geometry, selected, lod, requirements = '', authoredSkeleton = null) {
+  const validation = authoredSkeleton == null ? null : validateAuthoredSweepSkeleton(geometry, authoredSkeleton);
+  if (validation?.status === 'not_run') {
+    return Object.freeze({
+      schema: 'nyaninja/construction-operations/v1',
+      status: 'not_run', reason: validation.reason,
+      operations: Object.freeze([]), batches: Object.freeze([]),
+      executed: false, verification: 'not_run', qualityPath: 'operator_authoring_required',
+      recipeUsed: false, algorithms: Object.freeze(selected.map(item => item.operation).filter(Boolean))
+    });
+  }
+  const plan = validation?.plan ?? deriveSweepSkeleton(geometry, requirements);
+  if (validation?.status === 'ready') {
+    const operations = [
+      { op: 'reset_scene', args: {} },
+      { op: 'add_sdf_mesh', args: {
+        name: 'Assembly', primitives: plan.sweeps,
+        resolution: plan.resolution, smoothK: plan.smoothK,
+        maxVertices: plan.maxVertices
+      }, method: 'sdf_swept_skeleton', reason: 'OPERATOR_AUTHORED_SWEEP_GEOMETRY' },
+      {
+        op: 'run_isolated_script',
+        args: {
+          path: 'assets/application/scripts/retain-fused-assembly.py',
+          inputs: { fusedPartsJson: JSON.stringify(plan.fusedParts), remove: [] },
+          source: [
+            'obj = bpy.data.objects.get("Assembly")',
+            'if obj is None:',
+            '    raise RuntimeError("ASSEMBLY_MISSING")',
+            'obj["fusedParts"] = inputs["fusedPartsJson"]',
+            'result = {"fusedParts": len(inputs["fusedPartsJson"])}'
+        ].join('\n')
+        }
+      },
+      { op: 'shade_smooth', args: { name: 'Assembly' } },
+      { op: 'measure_geometry', args: {} },
+      { op: 'inspect', args: {} }
+    ];
+    return Object.freeze({
+      schema: 'nyaninja/construction-operations/v1',
+      status: 'ready', operations: Object.freeze(operations),
+      batches: Object.freeze([Object.freeze(operations)]),
+      executed: false, verification: 'not_run',
+      qualityPath: 'operator_authored_swept_skeleton',
+      recipeUsed: false, lod,
+      algorithms: Object.freeze(selected.map(item => item.operation).filter(Boolean))
+    });
+  }
   if (!plan) {
     return Object.freeze({
       schema: 'nyaninja/construction-operations/v1',
@@ -1072,15 +1204,26 @@ export function compileConstructionOperations({
   requirements = '',
   structure = null,
   algorithms = [],
-  lod = 1
+  lod = 1,
+  authoredSkeleton = null
 } = {}) {
   const geometry = structure ?? deriveCreativeGeometryStructure(requirements);
   const selected = Array.isArray(algorithms) ? algorithms : [];
   const operations = [{ op: 'reset_scene', args: {} }];
   const sweptSkeleton = selected.length > 0
-    && selected.every(item => item.operation === 'add_sdf_mesh' && item.reason === 'VERIFIED_SWEPT_SKELETON_METHOD');
+    && selected.every(item => item.operation === 'add_sdf_mesh' &&
+      ['VERIFIED_SWEPT_SKELETON_METHOD', 'OPERATOR_AUTHORED_SWEPT_METHOD'].includes(item.reason));
+  if (authoredSkeleton != null && !sweptSkeleton) {
+    return Object.freeze({
+      schema: 'nyaninja/construction-operations/v1',
+      status: 'not_run', reason: 'AUTHORED_SWEEP_METHOD_NOT_SELECTED',
+      operations: Object.freeze([]), batches: Object.freeze([]),
+      executed: false, verification: 'not_run', qualityPath: 'operator_authoring_required',
+      recipeUsed: false, algorithms: Object.freeze(selected.map(item => item.operation).filter(Boolean))
+    });
+  }
   if (sweptSkeleton) {
-    return compileSweptSkeletonOperations(geometry, selected, lod, requirements);
+    return compileSweptSkeletonOperations(geometry, selected, lod, requirements, authoredSkeleton);
   }
   const smoothTransition = selected.length > 0
     && selected.every(item => item.operation === 'add_sdf_mesh' && item.reason === 'VERIFIED_SMOOTH_TRANSITION_METHOD');
@@ -1292,7 +1435,8 @@ export function planCreativeConstructionComposition({
   structure = null,
   blenderOperations = BLENDER_BRIDGE_OPS,
   algorithmSteps = [],
-  geometryAlgorithms = []
+  geometryAlgorithms = [],
+  authoredSkeleton = null
 } = {}) {
   const geometry = structure ?? deriveCreativeGeometryStructure(requirements);
   const phases = candidatePhases(geometry, blenderOperations);
@@ -1324,7 +1468,8 @@ export function planCreativeConstructionComposition({
     executableOperations: compileConstructionOperations({
       requirements,
       structure: geometry,
-      algorithms: geometryAlgorithms
+      algorithms: geometryAlgorithms,
+      authoredSkeleton
     }),
     composition,
     status,

@@ -934,7 +934,7 @@ export function createApplicationBridgeTools({
     },
     {
       name: 'application_invoke',
-      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Author the geometry yourself with the catalog operations that fit the brief, including add_sdf_mesh, edit_sdf_mesh, add_loft, add_tube, add_mesh, deform_region, boolean, add_material graphs and geom.* helpers. Isolated scripts under assets/application/scripts/ may use bpy, bmesh and geom primitives. useDiscoveredComposition:true returns optional editable planning metadata only and never replaces Operator-authored operations or isolated scripts. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. rollbackOnRegression:true trials the batch on the saved scene and commits only that measured candidate when it does not regress the owner structural requirements. rollbackOnVisualRegression:true also renders the previously observed views and rejects a candidate whose bound pixel defects increase. Pixel comparison is not visual quality. changeScope trials the batch and commits only when objects outside changeScope.objects, vertices outside changeScope.region and the listed preserved properties stay intact. Isolated scripts may run under these guards; trial file writes are discarded except the verified candidate blend, which commit opens without re-executing the script. experiment builds 2-4 parameter candidates in isolated trials, binding parameters into run_isolated_script inputs and "$name" argument values, measures them, and commits only the best feasible measured candidate by opening that candidate blend. Metrics: topology:<object>:<field>, size|position:<object>:x|y|z, distance:<a>:<b>, result:<field>, structure:unsatisfied, visual:defects, deviation:<object>:p95|max|mean, cost:<object>:vertices|peakMemoryBytes|meshingElapsedMs|estimatedExportBytes. Optional tieBreakers rank remaining feasible candidates. rollbackOnVisualRegression:true can reject experiment candidates whose bound pixel defects increase. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
+      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Author the geometry yourself with the catalog operations that fit the brief, including add_sdf_mesh, edit_sdf_mesh, add_loft, add_tube, add_mesh, deform_region, boolean, add_material graphs and geom.* helpers. Isolated scripts under assets/application/scripts/ may use bpy, bmesh and geom primitives. useDiscoveredComposition:true with optional authoredSkeleton {sweeps:[{kind:"sweep",name,semanticId,points,radii}]} returns optional editable planning metadata only and never replaces Operator-authored operations or isolated scripts. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. rollbackOnRegression:true trials the batch on the saved scene and commits only that measured candidate when it does not regress the owner structural requirements. rollbackOnVisualRegression:true also renders the previously observed views and rejects a candidate whose bound pixel defects increase. Pixel comparison is not visual quality. changeScope trials the batch and commits only when objects outside changeScope.objects, vertices outside changeScope.region and the listed preserved properties stay intact. Isolated scripts may run under these guards; trial file writes are discarded except the verified candidate blend, which commit opens without re-executing the script. experiment builds 2-4 parameter candidates in isolated trials, binding parameters into run_isolated_script inputs and "$name" argument values, measures them, and commits only the best feasible measured candidate by opening that candidate blend. Metrics: topology:<object>:<field>, size|position:<object>:x|y|z, distance:<a>:<b>, result:<field>, structure:unsatisfied, visual:defects, deviation:<object>:p95|max|mean, cost:<object>:vertices|peakMemoryBytes|meshingElapsedMs|estimatedExportBytes. Optional tieBreakers rank remaining feasible candidates. rollbackOnVisualRegression:true can reject experiment candidates whose bound pixel defects increase. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read', 'workspace.write'],
       effects: ['process', 'workspace.write', 'application.mutate'],
@@ -958,6 +958,7 @@ export function createApplicationBridgeTools({
           isolateVerification: { type: 'boolean' },
           expectedCandidateSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
           useDiscoveredComposition: { type: 'boolean' },
+          authoredSkeleton: { type: 'object', properties: { sweeps: { type: 'array', minItems: 1, maxItems: 16, items: { type: 'object' } } }, required: ['sweeps'], additionalProperties: true },
           rollbackOnRegression: { type: 'boolean' },
           rollbackOnVisualRegression: { type: 'boolean' },
           experiment: {
@@ -1011,15 +1012,20 @@ export function createApplicationBridgeTools({
         const authoredOperations = Array.isArray(operations) && operations.length > 0;
         // Operator-authored operations and isolated scripts always execute as written.
         // The NLP skeleton compiler is optional planning metadata, never a geometry override.
+        if (normalizedInput.authoredSkeleton != null && (authoredOperations || useDiscoveredComposition !== true)) {
+          return { status: 'blocked', reason: 'AUTHORED_SWEEP_REQUIRES_PLANNING_ONLY' };
+        }
         if (!authoredOperations && useDiscoveredComposition === true) {
           const compiled = compileConstructionOperations({
             requirements: missionRequirements,
+            authoredSkeleton: normalizedInput.authoredSkeleton,
             algorithms: selectCreativeConstructionMethod({
               requirements: missionRequirements,
               blenderAvailable: true,
               constructionMethods: await currentConstructionMethods(),
               environmentDigest: constructionEnvironmentDigest,
-              partSituations: partSituationsFromMeasuredObservation(missionRequirements, lastMeasured?.observation ?? null)
+              partSituations: partSituationsFromMeasuredObservation(missionRequirements, lastMeasured?.observation ?? null),
+              authoredSkeleton: normalizedInput.authoredSkeleton
             }).geometryAlgorithms?.parts ?? []
           });
           return {
@@ -1027,6 +1033,8 @@ export function createApplicationBridgeTools({
             reason: 'BLENDER_PLANNING_COMPOSITION_ONLY',
             planning: {
               schema: compiled.schema,
+              status: compiled.status ?? 'not_run',
+              reason: compiled.reason ?? null,
               operations: compiled.operations,
               batches: compiled.batches,
               recipeUsed: false,
