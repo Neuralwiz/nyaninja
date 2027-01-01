@@ -46,6 +46,17 @@ export const mcpConsentHandler = {
         return new Response(`<!doctype html>
 <html lang="sv">
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root { color-scheme: dark; font-family: system-ui, sans-serif; }
+body { max-width: 34rem; margin: 3rem auto; padding: 0 1.25rem; background: #101114; color: #f3f4f6; line-height: 1.55; }
+h1 { font-size: 1.65rem; }
+form { padding: 1.25rem; border: 1px solid #444; border-radius: 12px; background: #191b20; }
+input[name="projectId"] { display: block; box-sizing: border-box; width: 100%; padding: .8rem; margin: .5rem 0; font: inherit; border: 1px solid #666; border-radius: 6px; }
+button { font: inherit; padding: .65rem 1rem; border: 1px solid #777; border-radius: 8px; margin: .25rem .5rem .25rem 0; }
+button[value="approve"] { background: #ff9a45; color: #171717; border-color: #ff9a45; }
+:focus-visible { outline: 2px solid #ff9a45; outline-offset: 3px; }
+</style>
 <title>NyaNinja authorization</title>
 <h1>Anslut till NyaNinja</h1>
 <p>Klient: ${escape(details.clientName)}</p>
@@ -58,7 +69,8 @@ Ingen terminalexekvering eller skrivåtkomst.</p>
 <form method="post">
 <input type="hidden" name="handle" value="${escape(consent.handle)}">
 <label>Projekt-ID
-<input name="projectId" required pattern="[a-f0-9]{32}">
+<input name="projectId" required pattern="[a-f0-9]{32}" minlength="32" maxlength="32" autocapitalize="none" spellcheck="false" aria-describedby="project-help">
+<small id="project-help">Ange ID för ett befintligt projekt som du har åtkomst till (32 gemena hextecken).</small>
 </label>
 <p><label><input type="checkbox" name="computerObserve" value="yes">
 Tillåt även mätning av CPU, minne, disk och antal jobb med en fast systemkontroll
