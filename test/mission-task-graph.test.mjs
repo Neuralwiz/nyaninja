@@ -194,3 +194,20 @@ test('an unbound or corrupted verified result cannot unlock even a dependency wi
     assert.deepEqual(selectReadyTasks(compiled, { research: state }), []);
   }
 });
+
+
+test('stale ancestor evidence blocks downstream dispatch without reopening settled tasks', () => {
+  const compiled = compile(plan([task('a'), task('b', { dependsOn: ['a'] }), task('c', { dependsOn: ['b'] }), task('d', { dependsOn: ['c'] }), task('independent')]));
+  const result = { summary: 'verified' };
+  const resultDigest = createHash('sha256').update(canonicalJson(result)).digest('hex');
+  const settled = { status: 'completed', result, resultDigest, verification: { status: 'passed', resultDigest } };
+  const states = { a: { ...settled, verification: { status: 'not_run' } }, b: settled, c: settled };
+  const readiness = Object.fromEntries(deriveTaskReadiness(compiled, states).map(row => [row.taskId, row]));
+  assert.equal(readiness.b.status, 'needs_verification');
+  assert.equal(readiness.c.status, 'needs_verification');
+  assert.equal(readiness.d.status, 'blocked');
+  assert.deepEqual(selectReadyTasks(compiled, states), ['independent']);
+  assert.equal(states.b.status, 'completed');
+  assert.equal(states.c.status, 'completed');
+  assert.equal(deriveTaskReadiness(compiled, { ...states, a: settled }).find(row => row.taskId === 'd').status, 'ready');
+});
