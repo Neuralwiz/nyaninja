@@ -43,6 +43,10 @@ function isReadTool(name, auth) {
 }
 
 export function filterOAuthMcpTools(tools, auth) {
+  if (!Array.isArray(auth?.scope) || !auth.scope.includes(MCP_READ_SCOPE) ||
+      typeof auth.props?.projectId !== 'string' || !/^[a-f0-9]{32}$/.test(auth.props.projectId)) {
+    return [];
+  }
   return tools.filter(tool =>
     isReadTool(tool.name, auth)
   );
