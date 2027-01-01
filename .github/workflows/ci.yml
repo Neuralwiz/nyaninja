@@ -167,6 +167,22 @@ jobs:
           NYANINJA_REQUIRE_CHROMIUM: '1'
         run: npm test
 
+      - name: Run zero-credit core-loop readiness acceptance
+        if: steps.scope.outputs.mission == 'true'
+        env:
+          NYANINJA_REQUIRE_BWRAP: '1'
+          XAI_API_KEY: ''
+          NYANINJA_APPROVE_LIVE_SPEND: ''
+        run: npm run mission:preflight
+      - name: Upload core-loop readiness receipt
+        if: always() && steps.scope.outputs.mission == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyaninja-core-loop-readiness
+          path: artifacts/core-loop-readiness.json
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Execute exp-001 to chg-001 through production Bubblewrap
         if: steps.scope.outputs.repair == 'true'
         env:

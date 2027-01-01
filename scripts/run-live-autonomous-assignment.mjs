@@ -15,12 +15,12 @@ const OUT = process.env.NYANINJA_ASSIGNMENT_OUT || resolve(ROOT, 'artifacts/live
 const MAX_BUDGET_MICRO_USD = 2_000_000;
 const expectedSha = process.env.NYANINJA_EXPECTED_SHA || '';
 const approved = process.env.NYANINJA_APPROVE_LIVE_SPEND === '2USD';
-const BUDGET_PROBE = 'Kan du läsa /health och säga vilken version.tag som är live?';
 const chatUrl = process.env.NYANINJA_CHAT_URL || 'https://nyaninja.cryptchat.chat/api/chat';
 const healthUrl = process.env.NYANINJA_HEALTH_URL || 'https://nyaninja.cryptchat.chat/health';
 const projectId = process.env.NYANINJA_PROJECT_ID || '';
 const projectKey = process.env.NYANINJA_PROJECT_KEY || '';
 const construction = process.argv.includes('--construction');
+const preflightOnly = process.argv.includes('--preflight-only');
 const missionId = process.env.NYANINJA_MISSION_ID || ((construction ? 'live-construction-' : 'live-self-') + randomUUID());
 const CONSTRUCTION_MESSAGE = 'Build a 3D model in Blender of a base and a bracket. The bracket must be connected to the base. ' +
   'Develop and verify an algorithm for the deflection of a 0.4 m aluminium bracket carrying 30 N, store the method, ' +
@@ -50,14 +50,26 @@ async function writeReceipt(receipt) {
 }
 
 function parseDone(stream) {
-  return [...String(stream).matchAll(/^data: (.+)$/gm)].map(([, value]) => {
-    try { return JSON.parse(value); } catch { return null; }
-  }).find(item => item && typeof item.answer === 'string');
+  // A status/delta frame (even one containing an `answer` field) is not
+  // completion. Only a terminal SSE `done` event may supply the receipt.
+  const frames = String(stream).replace(/\r\n/g, '\n').split(/\n\n+/);
+  for (let index = frames.length - 1; index >= 0; index--) {
+    const lines = frames[index].split('\n');
+    if (!lines.some(line => line.trim() === 'event: done')) continue;
+    const data = lines.filter(line => line.startsWith('data:'))
+      .map(line => line.slice(5).trimStart()).join('\n');
+    try {
+      const receipt = JSON.parse(data);
+      if (receipt && typeof receipt === 'object' &&
+          typeof receipt.status === 'string') return receipt;
+    } catch { /* Missing or malformed terminal receipt is not success. */ }
+  }
+  return null;
 }
 
 async function readHealth() {
   try {
-    const response = await fetch(healthUrl);
+    const response = await fetch(healthUrl, { signal: AbortSignal.timeout(15_000) });
     const body = await response.json();
     return {
       ok: response.ok && body?.ok === true,
@@ -73,6 +85,9 @@ async function postChat({ message: text, missionId: id, clientMessageId, maxMiss
   const response = await fetch(chatUrl, {
     method: 'POST',
     redirect: 'manual',
+    // The invalid-cap request is a short no-model probe. Actual assignments
+    // are bounded rather than allowed to hang indefinitely on an SSE stream.
+    signal: AbortSignal.timeout(maxMissionCostUsd === 0 ? 15_000 : 20 * 60_000),
     headers: {
       'content-type': 'application/json',
       'x-nyaninja-project-key': projectKey,
@@ -127,7 +142,21 @@ const base = {
   startedAt: new Date(started).toISOString()
 };
 
-if (construction && !approved) {
+if (preflightOnly) {
+  const refusal = await preflight({ requireApproval: false });
+  await writeReceipt({
+    ...base,
+    status: refusal ? 'blocked' : 'ready_for_live',
+    liveModelAutonomy: 'not_run',
+    spendApproved: approved,
+    preflightOnly: true,
+    zeroModelRequests: true,
+    costCapContract: refusal ? 'not_confirmed' : 'invalid-cap-rejected',
+    reason: refusal,
+    elapsedMs: Date.now() - started
+  });
+  if (refusal) process.exitCode = 2;
+} else if (construction && !approved) {
   await writeReceipt({
     ...base,
     status: 'not_run',
@@ -166,25 +195,22 @@ if (construction && !approved) {
   }
 }
 
-// Nothing paid starts before the owner approves, the intended revision is live
-// and the Mission budget is confirmed to be at most 2 USD.
-async function preflight() {
-  if (!approved) return 'LIVE_SPEND_NOT_APPROVED';
+// Preflight has no model calls. The actual first owner chat supplies the hard
+// mission cap, enforced by the HTTP handler before runtime/model dispatch.
+// A syntactically invalid cap is an intentional zero-spend contract probe.
+async function preflight({ requireApproval = true } = {}) {
+  if (requireApproval && !approved) return 'LIVE_SPEND_NOT_APPROVED';
   if (!/^[a-f0-9]{40}$/.test(expectedSha)) return 'EXPECTED_SHA_REQUIRED';
   if (!health.ok || health.tag !== expectedSha) return 'PRODUCTION_REVISION_MISMATCH';
   const history = new URL('/v1/projects/' + projectId + '/missions/' + encodeURIComponent(missionId) + '/chat', chatUrl);
   const existing = await fetch(history, {
-    redirect: 'manual', headers: { 'x-nyaninja-project-key': projectKey, ...accessServiceAuthHeaders() }
+    redirect: 'manual',
+    signal: AbortSignal.timeout(15_000),
+    headers: { 'x-nyaninja-project-key': projectKey, ...accessServiceAuthHeaders() }
   }).catch(() => null);
   const existingBody = existing?.status === 404 ? await existing.json().catch(() => null) : null;
   if (existingBody?.error !== 'MISSION_NOT_FOUND') return 'FRESH_MISSION_REQUIRED';
-  const probe = await postChat({
-    message: BUDGET_PROBE, missionId: 'live-probe-' + randomUUID(), clientMessageId: 'live-probe-' + randomUUID()
-  }).catch(() => null);
-  const budget = probe?.done?.missionBudget;
-  if (!Number.isSafeInteger(budget?.budgetMicroUsd) || budget.spentMicroUsd !== 0) return 'MISSION_BUDGET_UNCONFIRMED';
-  if (budget.budgetMicroUsd > MAX_BUDGET_MICRO_USD) return 'MISSION_BUDGET_ABOVE_LIMIT';
-  if (construction && !(await serverEnforcesCostCap())) return 'MISSION_COST_CAP_UNSUPPORTED';
+  if (!(await serverEnforcesCostCap())) return 'MISSION_COST_CAP_CONTRACT_UNVERIFIED';
   return null;
 }
 
@@ -258,7 +284,10 @@ async function runAssignment() {
     done.deliveryStatus === 'verified' && done.outcomeVerification === 'passed' &&
     done.chainIntegrity === 'verified' && /^[a-f0-9]{64}$/.test(done.resultDigest ?? '') &&
     /^[a-f0-9]{64}$/.test(done.planDigest ?? '') && Boolean(done.independentReceiptId) &&
-    Number.isSafeInteger(spent) && spent <= MAX_BUDGET_MICRO_USD;
+    Number.isSafeInteger(done?.missionBudget?.budgetMicroUsd) &&
+    done.missionBudget.budgetMicroUsd > 0 &&
+    done.missionBudget.budgetMicroUsd <= MAX_BUDGET_MICRO_USD &&
+    Number.isSafeInteger(spent) && spent >= 0 && spent <= MAX_BUDGET_MICRO_USD;
   await writeReceipt({
     ...base,
     status: verified ? 'verified' : live ? 'not_verified' : 'blocked',

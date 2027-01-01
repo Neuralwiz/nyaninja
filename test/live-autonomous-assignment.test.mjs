@@ -5,7 +5,6 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isDeterministicHealthObservation } from '../src/runner/deterministic-status-observation.mjs';
 
 const SHA = 'a'.repeat(40);
 const PROJECT = 'b'.repeat(32);
@@ -25,17 +24,16 @@ async function run({ env = {}, budget = 2_000_000, delivery = 'verified', args =
       response.statusCode = 400;
       return response.end(JSON.stringify({ ok: false, error: capSupported ? 'CHAT_MISSION_COST_CAP_INVALID' : 'CHAT_MESSAGE_INVALID' }));
     }
-    const probe = isDeterministicHealthObservation(body.message);
-    if (!probe) paid.push(body);
+    paid.push(body);
     const done = {
       status: 'completed', answer: 'done', runId: 'chat-1', missionId: body.missionId, projectId: body.projectId,
       deliveryStatus: delivery, outcomeVerification: delivery === 'verified' ? 'passed' : 'not_run',
       chainIntegrity: 'verified', resultDigest: 'c'.repeat(64), planDigest: 'd'.repeat(64), independentReceiptId: 'r9',
-      missionBudget: { budgetMicroUsd: budget, spentMicroUsd: probe ? 0 : 1000, remainingMicroUsd: budget - 1000 },
-      ...(probe ? {} : extra)
+      missionBudget: { budgetMicroUsd: budget, spentMicroUsd: 1000, remainingMicroUsd: budget - 1000 },
+      ...extra
     };
     response.setHeader('content-type', 'text/event-stream');
-    response.end('data: ' + JSON.stringify(done) + '\n\n');
+    response.end('event: done\ndata: ' + JSON.stringify(done) + '\n\n');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + server.address().port;
@@ -57,17 +55,24 @@ async function run({ env = {}, budget = 2_000_000, delivery = 'verified', args =
   }
 }
 
-test('live assignment spends nothing without approval, the expected revision and a 2 USD budget', async () => {
+test('live assignment spends nothing without approval or the exact deployed revision', async () => {
   for (const [options, reason] of [
     [{ env: { NYANINJA_APPROVE_LIVE_SPEND: '' } }, 'LIVE_SPEND_NOT_APPROVED'],
-    [{ env: { NYANINJA_EXPECTED_SHA: 'f'.repeat(40) } }, 'PRODUCTION_REVISION_MISMATCH'],
-    [{ budget: 5_000_000 }, 'MISSION_BUDGET_ABOVE_LIMIT']
+    [{ env: { NYANINJA_EXPECTED_SHA: 'f'.repeat(40) } }, 'PRODUCTION_REVISION_MISMATCH']
   ]) {
     const result = await run(options);
     assert.equal(result.receipt.reason, reason);
     assert.equal(result.paid.length, 0);
     assert.equal(result.code, 2);
   }
+});
+
+test('owner mission always sends cap 2 and a server that exceeds it cannot pass acceptance', async () => {
+  const result = await run({ budget: 5_000_000 });
+  assert.equal(result.paid.length, 1);
+  assert.equal(result.paid[0].maxMissionCostUsd, 2);
+  assert.equal(result.receipt.status, 'not_verified');
+  assert.equal(result.code, 1);
 });
 
 test('live assignment reports verified only with delivery evidence', async () => {
@@ -85,7 +90,7 @@ test('construction acceptance needs approval and a server-enforced cost cap', as
   assert.equal(idle.receipt.status, 'not_run');
   assert.equal(idle.paid.length, 0);
   const unsupported = await run({ args, capSupported: false });
-  assert.equal(unsupported.receipt.reason, 'MISSION_COST_CAP_UNSUPPORTED');
+  assert.equal(unsupported.receipt.reason, 'MISSION_COST_CAP_CONTRACT_UNVERIFIED');
   assert.equal(unsupported.paid.length, 0);
   const started = await run({ args });
   assert.equal(started.paid[0].maxMissionCostUsd, 2);
