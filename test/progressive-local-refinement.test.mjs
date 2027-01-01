@@ -246,3 +246,23 @@ test('failed local refinement restores the original shared mesh', { skip: !blend
     assert.deepEqual(receipt(ran, 'run_isolated_script').result, { failed: true, originalRestored: true, sharedRestored: true, coordinatesPreserved: true });
   });
 });
+
+
+test('spatial preservation agrees with exhaustive float64 reference', { skip: !blenderAvailable }, async () => {
+  await withRunner(async runner => {
+    const source = [
+      'import blender_geom_lib as geom',
+      'import numpy as np',
+      'rng = np.random.default_rng(42)',
+      'base = rng.normal(size=(300,3))',
+      'cases = [(base, base[::-1]), (base, base + 1e-8), (base, base + 1e-4), (base + 1000000, base + 1000000 + 1e-8), (base[:1], base[:0])]',
+      'def reference(a,b):',
+      '    return all(len(b) and float(np.min(np.linalg.norm(b-p,axis=1))) <= 1e-6 for p in a)',
+      'result = {"matches": [geom._outside_vertices_preserved(a,b) == reference(a,b) for a,b in cases]}'
+    ].join('\\n');
+    const ran = await runner.run({ schema: 'nyaninja/blender-bridge-request/v1', resetScene: true,
+      operations: [{ op: 'run_isolated_script', args: { path: 'assets/application/scripts/spatial.py', source } }] });
+    assert.equal(ran.status, 'ok', JSON.stringify(ran).slice(0,600));
+    assert.deepEqual(receipt(ran, 'run_isolated_script').result.matches, [true,true,true,true,true]);
+  });
+});
