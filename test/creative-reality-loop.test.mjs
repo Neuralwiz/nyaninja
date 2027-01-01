@@ -49,6 +49,7 @@ test('application observations bind workspace revision and invalidate stale evid
     output: { workspaceRevision: 4, visual: { defects: [] }, independentVisualAssessment: 'not_run' }
   }], 5);
   assert.equal(stale.reason, 'STALE_WORKSPACE_REVISION');
+  assert.deepEqual(stale.toolHints, ['application_visual_observe']);
   assert.equal(stale.visualQuality, 'not_run');
 });
 
@@ -269,6 +270,7 @@ test('creative feedback cannot recommend repairs from unbound observations', () 
     assert.equal(result.next, 'reobserve_changed_asset');
     assert.equal(result.visualQuality, 'not_run');
     assert.equal(result.reason, 'SCENE_CHANGED_OR_UNBOUND');
+    assert.deepEqual(result.toolHints, ['application_visual_observe']);
   }
 });
 
