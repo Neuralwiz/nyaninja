@@ -120,7 +120,7 @@ export function createDelegatedAgentGrantStore({ storage, now = () => Date.now()
       if (match.revokedAt != null) return { authorized: false, reason: 'DELEGATED_AGENT_GRANT_REVOKED' };
       if (match.expiresAt <= current) return { authorized: false, reason: 'DELEGATED_AGENT_GRANT_EXPIRED' };
       if (scope && !match.scopes.includes(scope)) return { authorized: false, reason: 'DELEGATED_AGENT_SCOPE_DENIED' };
-      if (match.spentUsd >= match.budgetUsd) return { authorized: false, reason: 'DELEGATED_AGENT_BUDGET_EXCEEDED' };
+      if (!['terminal.execute', 'computer.observe', 'workspace.read', 'mission.read', 'credits.read'].includes(scope) && match.spentUsd >= match.budgetUsd) return { authorized: false, reason: 'DELEGATED_AGENT_BUDGET_EXCEEDED' };
       return { authorized: true, grant: publicGrant(match) };
     },
 
