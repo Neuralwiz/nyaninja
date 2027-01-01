@@ -132,3 +132,13 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
   });
   return output;
 }
+
+// Keep Godot paths relative to /workspace. The text snapshot is authoritative
+// for source files, and a binary must never shadow one of them.
+export async function godotBuildInputs(coordinator, bucket, projectId, workspaceFiles, assetScope) {
+  if (!referencedProjectAssetPaths(workspaceFiles).size) return { assets: [], digest: null };
+  const assets = await loadProjectBinaryAssetsForExecution(coordinator, bucket, projectId, { workspaceFiles, assetScope });
+  const paths = new Set(workspaceFiles.map(file => file.path));
+  if (assets.some(asset => paths.has(asset.path))) throw new Error('GODOT_WORKSPACE_ASSET_PATH_COLLISION');
+  return { assets, digest: assets.length ? projectBinaryAssetInputDigest(assets) : null };
+}
