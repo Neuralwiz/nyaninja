@@ -264,7 +264,22 @@ export function evaluateResearchDecisionValue({ selection, actions } = {}) {
     b.utility - a.utility || a.costUnits - b.costUnits || a.id.localeCompare(b.id));
   const selected = ranked.find(row => row.admission === 'eligible' && row.decisionGain > 1e-9);
   const body = { schema: 'nyaninja/research/decision-value/v1',
-    selectionSha256: selection.selectionSha256, actions, baseline, ranked,
+    selectionSha256: selection.selectionSha256,
+    actions: Object.freeze(actions.map(action => Object.freeze({ id: action.id,
+      utilities: Object.freeze(Object.fromEntries(hypotheses.map(id => [id, action.utilities[id]]))) }))),
+    baseline, ranked: Object.freeze(ranked.map(row => Object.freeze(row))),
     selectedExperimentId: selected?.id ?? null, changesAuthorized: false };
   return Object.freeze({ ...body, receiptSha256: digest(body) });
+}
+
+/** Replay advisory decision value against the exact original selection. */
+export function verifyResearchDecisionValue(receipt, selection) {
+  try {
+    if (!object(receipt) || receipt.schema !== 'nyaninja/research/decision-value/v1' ||
+        receipt.selectionSha256 !== selection?.selectionSha256 ||
+        !/^[a-f0-9]{64}$/.test(receipt.receiptSha256 ?? '')) return false;
+    const { receiptSha256, ...body } = receipt;
+    if (digest(body) !== receiptSha256) return false;
+    return evaluateResearchDecisionValue({ selection, actions: receipt.actions }).receiptSha256 === receiptSha256;
+  } catch { return false; }
 }
