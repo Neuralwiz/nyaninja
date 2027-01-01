@@ -107,7 +107,7 @@ export function selectActiveResearchExperiment({ prior, experiments, maxCostUnit
     .sort((a, b) => (a.admission === 'eligible' ? 0 : 1) - (b.admission === 'eligible' ? 0 : 1) ||
       b.utility - a.utility || b.informationGainBits - a.informationGainBits ||
       a.costUnits - b.costUnits || a.id.localeCompare(b.id));
-  const selected = scored.find(item => item.admission === 'eligible') ?? null;
+  const selected = scored.find(item => item.admission === 'eligible' && item.informationGainBits > 1e-9) ?? null;
   const body = {
     schema: ACTIVE_RESEARCH_SELECTION_SCHEMA,
     method: 'expected_information_gain_bits_cost_adjusted',
@@ -116,7 +116,7 @@ export function selectActiveResearchExperiment({ prior, experiments, maxCostUnit
     maxCostUnits,
     ranked: scored,
     selectedExperimentId: selected?.id ?? null,
-    status: selected ? 'selected' : 'blocked_budget',
+    status: selected ? 'selected' : scored.some(item => item.admission === 'eligible') ? 'no_information_gain' : 'blocked_budget',
     caveat: 'Information gain is conditional on the supplied prior and likelihood model. This receipt does not validate those assumptions, execute an experiment or establish scientific truth.'
   };
   return Object.freeze({ ...body, selectionSha256: digest(body) });
