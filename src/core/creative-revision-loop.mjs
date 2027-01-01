@@ -4,6 +4,7 @@
  * is unjustified, or the authorized budget is exhausted.
  */
 import { createHash } from 'node:crypto';
+import { repairDefectIdentity } from './creative-visual-repair.mjs';
 import { canonicalJson } from './journal.mjs';
 import { creativeRenderCoverage } from './creative-visual-critic.mjs';
 // Measurement-only optimization helpers; final visual acceptance remains independent.
@@ -29,7 +30,13 @@ export function formulateCreativeRepairHypothesis({ defect = null, repair = null
         'Unexpected motion of other joints', 'Unchanged or larger drift']
     });
   }
-  const operation = Array.isArray(repair?.operations) ? repair.operations[0] : null;
+  const identity = repairDefectIdentity(defect);
+  const bindings = identity && Array.isArray(repair?.operationBindings)
+    ? repair.operationBindings.filter(binding => binding?.defectIdentity === identity &&
+        isRecord(binding.operation) && Array.isArray(repair.operations) &&
+        repair.operations.some(op => isRecord(op) && digest(op) === digest(binding.operation)))
+    : [];
+  const operation = bindings.length === 1 ? bindings[0].operation : null;
   const investigation = Array.isArray(repair?.investigations) ? repair.investigations.find(item =>
     item.kind === defect.kind && item.object === (defect.object ?? null) &&
     item.parent === (defect.parent ?? null) && item.bone === (defect.bone ?? null) &&
