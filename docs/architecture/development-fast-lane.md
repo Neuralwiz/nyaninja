@@ -25,6 +25,18 @@ Report verified product change, not pull-request count:
 
 Missing timing, cost or verification evidence stays `not_run`.
 
+## Capability maturity and integration debt
+
+Treat implemented but unused or unverified capabilities as integration debt. Report the highest evidenced maturity for each material capability:
+
+1. Implemented: source and contract exist.
+2. Integrated: a real consumer uses the contract.
+3. Executed: exercised in the intended environment.
+4. Verified: independent evidence confirms the intended behavior.
+5. Empirically valuable: a reproducible comparison demonstrates material benefit.
+
+Do not infer a higher level from a lower one. Missing evidence remains not_run. Prefer closing an existing integration or verification gap over adding another subsystem. Record current maturity and blockers in the active integration PR, not in duplicated status documents. This is a development discipline, not a new runtime or release gate.
+
 ## Three verification levels
 
 1. **Fast check after every patch.** `scripts/run-fast-check.mjs` and the CI `fast` job run diff hygiene, syntax and tests bound to the changed files. This is feedback, not a merge or production claim.
