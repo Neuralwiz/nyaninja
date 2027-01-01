@@ -141,7 +141,8 @@ test('mission A synthesizes, verifies and admits a construction capability; miss
   });
   const registryB = new ToolRegistry();
   const restored = await rehydrateAdmittedCapabilities({
-    registry: registryB, store, projectId: 'project-capability', authorize: allow
+    registry: registryB, store, projectId: 'project-capability', authorize: allow,
+    environmentDigest: packageA.environmentDigest
   });
   assert.equal(restored.restored.includes('construction_repair'), true);
   registryB.register(createCapabilityAcquisitionTool({
@@ -156,6 +157,7 @@ test('mission A synthesizes, verifies and admits a construction capability; miss
     projectId: 'project-capability',
     sourceRevision: 'geom-b',
     expectedRevision: 'geom-b',
+    environmentGenomeDigest: packageA.environmentDigest,
     authorize: allow
   });
   assert.equal(reused.status, 'reused');
@@ -276,14 +278,16 @@ test('a later Mission reuses the exact admitted package after a durable memory r
   await storeB.hydrate();
   const registryB = new ToolRegistry();
   const restored = await rehydrateAdmittedCapabilities({
-    registry: registryB, store: storeB, projectId: 'project-capability', authorize: allow
+    registry: registryB, store: storeB, projectId: 'project-capability', authorize: allow,
+    environmentDigest: acquired.package.environmentDigest
   });
   assert.equal(restored.restored.includes('construction_repair'), true);
   const journalB = new RunJournal({ runId: 'run-b', projectId: 'project-capability', missionId: 'mission-b' });
   const reused = await acquireMissionCapability({
     requiredName: 'construction_repair',
     registry: registryB, journal: journalB, packageStore: storeB, projectId: 'project-capability',
-    sourceRevision: 'geom-b', expectedRevision: 'geom-b', authorize: allow
+    sourceRevision: 'geom-b', expectedRevision: 'geom-b', authorize: allow,
+    environmentGenomeDigest: acquired.package.environmentDigest
   });
   assert.equal(reused.status, 'reused');
   const repaired = await registryB.get('construction_repair').execute({ geometry: geometry(8, true) });
