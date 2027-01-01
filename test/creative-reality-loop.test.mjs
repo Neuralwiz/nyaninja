@@ -184,8 +184,17 @@ test('revision judgment does not treat measured defects as visual quality', () =
     hypothesis,
     judgment: { decision: 'reject', accepted: false, reason: 'REVISION_DID_NOT_REDUCE_DEFECTS' }
   });
-  assert.equal(negative.status, 'recorded');
-  assert.equal(negative.retrySameIntervention, false);
+  assert.equal(negative.status, 'not_run');
+  const verifiedNegative = projectRejectedCreativeRepair({ hypothesis, judgment: {
+    decision: 'reject', accepted: false, independentComparisonVerified: true,
+    reason: 'INDEPENDENT_ASSESSMENT_DID_NOT_IMPROVE'
+  } });
+  assert.equal(verifiedNegative.status, 'recorded');
+  assert.equal(verifiedNegative.retrySameIntervention, false);
+  assert.equal(projectRejectedCreativeRepair({ hypothesis, judgment: {
+    decision: 'reject', accepted: false, independentComparisonVerified: true,
+    reason: 'GEOMETRY_TRADEOFF_UNRESOLVED'
+  } }).status, 'not_run');
   const inconclusive = projectRejectedCreativeRepair({
     hypothesis,
     judgment: { accepted: false, reason: 'REVISION_DID_NOT_REDUCE_DEFECTS' }
