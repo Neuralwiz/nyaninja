@@ -1,5 +1,5 @@
 import test from 'node:test';
-import { compileConstructionOperations } from '../src/core/creative-geometry-structure.mjs';
+import { compileConstructionOperations, compilePrimitiveConstructionOperations } from '../src/core/creative-geometry-structure.mjs';
 import assert from 'node:assert/strict';
 import { isolateApplicationWorkspaceFiles, isApplicationPersistPath } from '../src/core/application-workspace.mjs';
 import { projectApplicationState, applyApplicationCognitiveDelta } from '../src/core/application-state.mjs';
@@ -399,4 +399,17 @@ test('organic skeleton compiler never silently discards segments above its limit
   assert.ok(overLimit.unresolved.includes('SKELETON_SEGMENT_LIMIT_EXCEEDED'));
   assert.deepEqual(overLimit.operations, []);
   assert.deepEqual(overLimit.batches, []);
+});
+
+test('primitive construction never silently drops required material or inspection operations', () => {
+  const structure = count => ({ parts: [{ id: 'detail', role: 'detail', count }] });
+  const exact = compilePrimitiveConstructionOperations({ structure: structure(62) });
+  assert.equal(exact.status, 'ready');
+  assert.equal(exact.operations.length, 64);
+  assert.deepEqual(exact.operations.slice(-2).map(row => row.op), ['add_material', 'inspect']);
+  const overflow = compilePrimitiveConstructionOperations({ structure: structure(63) });
+  assert.equal(overflow.status, 'not_run');
+  assert.equal(overflow.reason, 'PRIMITIVE_OPERATION_BUDGET_EXCEEDED');
+  assert.equal(overflow.requiredOperations, 65);
+  assert.deepEqual(overflow.operations, []);
 });
