@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectActiveResearchExperiment, verifyActiveResearchSelection, updateActiveResearchPosterior } from '../src/reality/active-experiment-selection.mjs';
+import { selectActiveResearchExperiment, verifyActiveResearchSelection, updateActiveResearchPosterior, verifyActiveResearchPosterior } from '../src/reality/active-experiment-selection.mjs';
 
 const prior = [
   { hypothesisId: 'hypothesis_a', probability: 0.5 },
@@ -75,4 +75,15 @@ test('does not select affordable experiments that cannot reduce uncertainty', ()
   assert.equal(selection.status, 'no_information_gain');
   assert.equal(selection.selectedExperimentId, null);
   assert.equal(verifyActiveResearchSelection(selection), true);
+});
+
+
+test('posterior replay detects changed evidence, outcome and probability', () => {
+  const selection = selectActiveResearchExperiment({ prior, experiments: [weak] });
+  const receipt = updateActiveResearchPosterior({ selection, outcomeId: 'outcome_a', evidenceDigest: 'a'.repeat(64) });
+  assert.equal(verifyActiveResearchPosterior(receipt, selection), true);
+  assert.equal(verifyActiveResearchPosterior({ ...receipt, evidenceDigest: 'b'.repeat(64) }, selection), false);
+  assert.equal(verifyActiveResearchPosterior({ ...receipt, outcomeId: 'outcome_b' }, selection), false);
+  assert.equal(verifyActiveResearchPosterior({ ...receipt, posterior: prior }, selection), false);
+  assert.equal(verifyActiveResearchPosterior(receipt, selectActiveResearchExperiment({ prior, experiments: [perfect] })), false);
 });
