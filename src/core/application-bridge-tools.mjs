@@ -1304,9 +1304,10 @@ export function createApplicationBridgeTools({
             await pruneExperimentCandidateFiles(projectCoordinator, localBlender, leading?.candidateBlend ?? null, fence());
           }
           const selected = selectCandidate(plan, rows);
+          const comparisonIncomplete = !selected && rows.some(row => row.feasible);
           experimentReport = {
             schema: 'nyaninja/construction-experiment/v1',
-            status: selected ? 'selected' : 'no_feasible_candidate',
+            status: selected ? 'selected' : comparisonIncomplete ? 'comparison_incomplete' : 'no_feasible_candidate',
             baseSceneDigest: baseObservation?.sceneDigest ?? null,
             objective: plan.objective, invariants: plan.invariants, tieBreakers: plan.tieBreakers,
             selected: selected?.id ?? null, candidates: rows, visualQuality: 'not_run'
@@ -1314,7 +1315,7 @@ export function createApplicationBridgeTools({
           candidateImages = candidateImages.slice(0, 8);
           if (!selected || !plan.commit) {
             if (previousVisual) await restoreBoundRenders({ previousVisual, projectCoordinator, localBlender, readBytes, fence: fence() });
-            return { status: selected ? 'measured' : 'rolled_back', reason: selected ? 'CANDIDATE_NOT_COMMITTED' : 'NO_FEASIBLE_CANDIDATE',
+            return { status: selected ? 'measured' : 'rolled_back', reason: selected ? 'CANDIDATE_NOT_COMMITTED' : comparisonIncomplete ? 'CANDIDATE_COMPARISON_INCOMPLETE' : 'NO_FEASIBLE_CANDIDATE',
               experiment: experimentReport, sceneDigest: baseObservation?.sceneDigest ?? null, candidateImages, visualQuality: 'not_run' };
           }
           const bound = bindCandidateOperations(template, selected.parameters);
