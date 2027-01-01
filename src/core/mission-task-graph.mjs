@@ -276,6 +276,20 @@ export function deriveTaskReadiness(compiledPlan, taskStates = {}) {
     const state = observedState(task.id);
     return [task.id, state.status === 'completed' ? verificationEvidenceStatus(state) : null];
   }));
+  // Propagate loss of dependency evidence without reopening settled tasks.
+  // Iterate to a fixed point so persisted task ordering cannot hide stale ancestors.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const task of compiledPlan.tasks) {
+      if (observedState(task.id).status !== 'completed' || evidence.get(task.id) !== null) continue;
+      const invalid = task.dependsOn.find(id => observedState(id).status !== 'completed' || evidence.get(id) !== null);
+      if (invalid !== undefined) {
+        evidence.set(task.id, 'DEPENDENCY_EVIDENCE_STALE:' + invalid);
+        changed = true;
+      }
+    }
+  }
   return compiledPlan.tasks.map(task => {
     const observed = observedState(task.id);
     if (!isRecord(observed) || !['pending', 'running', 'completed', 'failed', 'cancelled', 'blocked', 'unknown'].includes(observed.status)) {
