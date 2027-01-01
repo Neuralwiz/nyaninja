@@ -398,7 +398,7 @@ async function handleDelegatedMcp(request, env) {
         new URL('/v1/projects/' + args.projectId + '/missions/' + args.missionId + '/replay?limit=180', request.url),
         { method: 'GET', headers }
       ), env);
-      return rpc({ content: [{ type: 'text', text: await replay.text() }] });
+      return rpc({ isError: !replay.ok, content: [{ type: 'text', text: await replay.text() }] });
     }
     if (name === 'nyaninja.credits') {
       const credits = await handleCredits(new Request(new URL('/api/credits?projectId=' + args.projectId, request.url), {
@@ -411,7 +411,7 @@ async function handleDelegatedMcp(request, env) {
         new URL('/v1/projects/' + args.projectId + '/workspace', request.url),
         { method: 'GET', headers }
       ), env);
-      return rpc({ content: [{ type: 'text', text: await listed.text() }] });
+      return rpc({ isError: !listed.ok, content: [{ type: 'text', text: await listed.text() }] });
     }
     if (name === 'nyaninja.workspace.read') {
       if (!/^[a-f0-9]{32}$/.test(args.projectId ?? '') ||
@@ -472,7 +472,7 @@ async function handleDelegatedMcp(request, env) {
         new URL('/v1/projects/' + args.projectId + '/missions/' + args.missionId + '/mirror', request.url),
         { method: 'GET', headers }
       ), env);
-      return rpc({ content: [{ type: 'text', text: await mirrored.text() }] });
+      return rpc({ isError: !mirrored.ok, content: [{ type: 'text', text: await mirrored.text() }] });
     }
     if (name === 'nyaninja.friction.submit') {
       headers.set('content-type', 'application/json');
