@@ -353,7 +353,9 @@ export function compilePrimitiveConstructionOperations({
   operations.push({ op: 'inspect', args: {} });
   return Object.freeze({
     schema: 'nyaninja/construction-operations/v1',
-    operations: Object.freeze(operations.slice(0, 64)),
+    operations: Object.freeze(operations.length <= 64 ? operations : []),
+    status: operations.length <= 64 ? 'ready' : 'not_run',
+    ...(operations.length > 64 ? { reason: 'PRIMITIVE_OPERATION_BUDGET_EXCEEDED', requiredOperations: operations.length } : {}),
     executed: false,
     verification: 'not_run',
     qualityPath: 'primitive_baseline'
