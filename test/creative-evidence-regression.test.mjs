@@ -32,7 +32,7 @@ function pair() {
   const after = { sceneDigest: 'c'.repeat(64), defects: [], workspaceRevision: 2,
     views: [{ status: 'measured', view: 'front', sha256: 'd'.repeat(64) }] };
   const verdict = (obs, status) => ({
-    sceneDigest: obs.sceneDigest, renderSha256: [obs.views[0].sha256], workspaceRevision: obs.workspaceRevision,
+    sceneDigest: obs.sceneDigest, renderSha256: [obs.views[0].sha256], assessedRenders: obs.views.map(v => ({ view: v.view, sha256: v.sha256 })), workspaceRevision: obs.workspaceRevision,
     independentVisualAssessment: status, visualQuality: status
   });
   return { before, after, significant: true,
@@ -49,7 +49,7 @@ test('incomplete or contradictory comparisons never certify improvement', () => 
     p => { p.independentAfter = null; },
     p => { p.independentAfter.workspaceRevision = 1; },
     p => { p.independentAfter.sceneDigest = p.before.sceneDigest; },
-    p => { p.independentAfter.renderSha256 = p.independentBefore.renderSha256; },
+    p => { p.independentAfter.assessedRenders = p.independentBefore.assessedRenders; },
     p => { p.independentAfter.independentVisualAssessment = 'failed'; },
     p => { p.after.views[0].view = 'side'; },
     p => { p.after.views[0].status = 'failed'; },
