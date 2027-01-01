@@ -112,7 +112,7 @@ jobs:
           trap 'cp "$original" container/Dockerfile; rm -f "$original"' EXIT
           for attempt in 1 2 3; do
             log=$(mktemp)
-            if docker build -f container/Dockerfile container 2>&1 | tee "$log"; then
+            if docker build -t nyaninja-manifest:ci -f container/Dockerfile container 2>&1 | tee "$log"; then
               rm -f "$log"
               exit 0
             fi
@@ -147,6 +147,20 @@ jobs:
           mkdir -p node_modules
           ln -s "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright" node_modules/playwright
           node "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Verify real Blender manifest recovery through Operator
+        run: |
+          # Reuse the validated Laboratory when built. For narrower changes
+          # install only its Blender dependencies in a disposable image.
+          if [ "${{ steps.scope.outputs.container }}" != "true" ]; then
+            docker build -t nyaninja-manifest:ci - <<'DOCKERFILE'
+          FROM public.ecr.aws/docker/library/node:22.24.0-bookworm-slim
+          RUN apt-get update && apt-get install -y --no-install-recommends blender python3-numpy
+          DOCKERFILE
+          fi
+          docker run --rm --network none -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo \
+            -e NYANINJA_REQUIRE_BLENDER=1 -e NYANINJA_MODEL_MODE=fixture \
+            nyaninja-manifest:ci node --test test/chat-asset-tools.test.mjs
+
       - name: Run unit tests and required real-sandbox integration
         env:
           NYANINJA_REQUIRE_BWRAP: '1'

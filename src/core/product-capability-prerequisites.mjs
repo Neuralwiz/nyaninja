@@ -224,8 +224,23 @@ function classifyMissing({ toolName, state, args, available, remainingUsd, analy
     return 'resource_exhaustion';
   }
   if (walk.cyclic) return 'cyclic_prerequisite';
-  const interrupted = (Array.isArray(receipts) ? receipts : []).some(row =>
-    row?.kind === 'tool' && row.name === toolName && row.status === 'unknown');
+  const history = Array.isArray(receipts) ? receipts : [];
+  const interrupted = history.some((row, index) => {
+    if (row?.kind !== 'tool' || row.name !== toolName || row.status !== 'unknown') return false;
+    // Only reconcile read-only render evidence with a later verified result for the exact inputs.
+    if (toolName !== 'chat_asset_render_evidence') return true;
+    const input = row.input;
+    if (!input?.candidateId || !SHA256.test(input.candidateSha256 ?? '') ||
+        !Array.isArray(input.viewIds) || !input.viewIds.length) return true;
+    return !history.slice(index + 1).some(later =>
+      later?.kind === 'tool' && later.name === toolName && later.status === 'ok' &&
+      classifyToolOutcome(later) === 'success' &&
+      later.output?.inputEvidence === 'verified' &&
+      later.output?.model?.assetId === input.candidateId &&
+      later.output?.model?.sha256 === input.candidateSha256 &&
+      Array.isArray(later.output?.suppliedViewIds) &&
+      JSON.stringify(later.output.suppliedViewIds) === JSON.stringify(input.viewIds));
+  });
   if (interrupted) return 'interrupted_execution';
   if (toolName === 'chat_asset_render_evidence') {
     const viewIds = Array.isArray(args?.viewIds) ? args.viewIds : [];

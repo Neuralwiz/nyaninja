@@ -1681,7 +1681,13 @@ export async function runAgent({
    });
    const receiptOnlyCandidateGap=['chat_asset_inspect','chat_asset_render_preview'].includes(tool.name)&&
     prerequisites.missingPrerequisites.includes('candidate')&&prerequisites.classification==='missing_artifact';
-   if(prerequisites.mapped&&prerequisites.status==='blocked'&&prerequisites.classification!=='missing_knowledge'&&!receiptOnlyCandidateGap){
+   // A manifest reference is not evidence: the importer must independently verify its bytes.
+   const recoverableManifestGap=tool.name==='chat_asset_import_engine_manifest'&&
+    prerequisites.missingPrerequisites.length===1&&prerequisites.missingPrerequisites[0]==='workspace-glb'&&
+    ['missing_artifact','missing_capability','failed_producer'].includes(prerequisites.classification)&&
+    typeof call.arguments?.manifestPath==='string'&&call.arguments.manifestPath.length>0&&
+    /^[a-f0-9]{64}$/.test(call.arguments?.manifestSha256??'');
+   if(prerequisites.mapped&&prerequisites.status==='blocked'&&prerequisites.classification!=='missing_knowledge'&&!receiptOnlyCandidateGap&&!recoverableManifestGap){
     const receipt=await record({
      kind:'tool',name:tool.name,status:'blocked',input:call.arguments,
      output:{
@@ -1695,7 +1701,13 @@ export async function runAgent({
     });
     const recoveryHint=prerequisites.nextProducer
      ? 'This operation was not executed because required inputs are missing ('+prerequisites.classification+'). Produce them with '+prerequisites.nextProducer+' before retrying. Do not repeat the unchanged verifier call. This is not authorization.'
-     : 'This operation was not executed because required inputs are missing ('+prerequisites.classification+'). No available producer can currently supply them. Report the blocker instead of repeating the same call.';
+     : prerequisites.classification==='interrupted_execution'
+      ? 'A prior execution has an unknown outcome. Reconcile its persisted effects and exact artifact identity before retrying. Do not repeat the write blindly.'
+      : prerequisites.classification==='resource_exhaustion'
+       ? 'The operation is blocked by resource exhaustion. Preserve existing work and report the resource blocker.'
+       : prerequisites.classification==='cyclic_prerequisite'
+        ? 'The prerequisite graph contains a cycle. Report the dependency cycle instead of retrying unchanged operations.'
+        : 'This operation was not executed because required inputs are missing ('+prerequisites.classification+'). No recovery producer is currently recommended. Report the blocker instead of repeating the same call.';
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
      status:'blocked',reason:'CAPABILITY_PREREQUISITE_MISSING',classification:prerequisites.classification,
      missingPrerequisites:prerequisites.missingPrerequisites,nextProducer:prerequisites.nextProducer,
