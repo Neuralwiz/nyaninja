@@ -19,6 +19,12 @@ const blenderAvailable = await createLocalBlenderRunner({
   scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
 }).observe().then(observation => observation.blenderAvailable === true).catch(() => false);
 
+test('required Blender engine is available for manifest recovery', () => {
+  if (process.env.NYANINJA_REQUIRE_BLENDER === '1') {
+    assert.equal(blenderAvailable, true, 'Required Blender engine unavailable; manifest recovery cannot be verified');
+  }
+});
+
 function memoryCoordinator() {
   const files = new Map();
   const assets = new Map();
