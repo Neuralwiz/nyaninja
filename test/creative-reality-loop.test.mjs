@@ -342,3 +342,17 @@ test('revision comparison rejects swapped view hashes and absent revision identi
   assert.equal(judgeCreativeRevision({ before, after, independentBefore, independentAfter: swapped }).accepted, false);
   assert.equal(judgeCreativeRevision({ before, after: { ...after, workspaceRevision: null }, independentBefore, independentAfter: { ...independentAfter, workspaceRevision: null } }).accepted, false);
 });
+
+
+test('new creative techniques use explicit dependencies rather than names', () => {
+  const technique = proposeCreativeTechnique({ kind: 'adaptive_surface_solver', domainDependencies: ['geometry'], evidenceDigests: ['a'.repeat(64)] });
+  const observation = { sceneDigest: 'b'.repeat(64), domainDigests: { geometry: 'c'.repeat(64), materials: 'd'.repeat(64) } };
+  const previous = projectCreativeMemory({ observation, workspaceRevision: 1 });
+  const current = projectCreativeMemory({ observation: { ...observation, domainDigests: { ...observation.domainDigests, materials: 'e'.repeat(64) } }, previous, workspaceRevision: 2 });
+  assert.equal(reuseVerifiedCreativeTechnique(technique, current).reusable, true);
+  assert.equal(reuseVerifiedCreativeTechnique(technique, current).inheritsVerification, false);
+  assert.equal(reuseVerifiedCreativeTechnique({ ...technique, domainDependencies: null }, current).reusable, false);
+  const changed = projectCreativeMemory({ observation: { ...observation, domainDigests: { geometry: 'f'.repeat(64) } }, previous, workspaceRevision: 3 });
+  assert.equal(reuseVerifiedCreativeTechnique(technique, changed).reusable, false);
+  assert.throws(() => proposeCreativeTechnique({ kind: 'unknown_solver', evidenceDigests: ['a'.repeat(64)] }), /DEPENDENCIES_REQUIRED/);
+});
