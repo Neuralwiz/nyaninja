@@ -164,6 +164,8 @@ export function selectCandidate(experiment, rows) {
       if (leftValue === rightValue) continue;
       return (rule.direction === 'minimize' ? 1 : -1) * (leftValue - rightValue);
     }
-    return 0;
+    // Equal measured outcomes do not establish superiority. Use a stable
+    // identifier only for reproducible selection, not as quality evidence.
+    return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
   })[0] ?? null;
 }
