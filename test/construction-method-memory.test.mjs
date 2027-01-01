@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   assessConstructionMethodReuse,
+  compareConstructionPerformance,
   createConstructionMethodLibrary,
   createConstructionMethodRecord,
   ingestVerifiedConstructionCases,
@@ -460,4 +461,50 @@ test('Method Memory keeps the swept-root lessons bound to the stored method', as
     situation: situationFromMeasurement({ object: 'Assembly', primitiveFusionCeiling: true }),
     environmentDigest
   }).reason, 'CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
+});
+
+test('replaying the same construction evidence does not inflate learned cases', async () => {
+  const store = memory();
+  const library = createConstructionMethodLibrary({projectMemoryStore:store,projectId:'p1'});
+  const rows = ['Cup','Shell'].flatMap(object => [
+    invokeReceipt({object,resolution:24,lostFeatures:['lost_sharp_edges'],coveragePercent:100,vertices:400,maxVertices:6000}),
+    invokeReceipt({object,resolution:24,lostFeatures:[],coveragePercent:100,vertices:1440,maxVertices:6000,op:'refine_local'})
+  ]);
+  assert.equal((await ingestVerifiedConstructionCases(library,rows,{environmentDigest})).stored,1);
+  assert.equal((await ingestVerifiedConstructionCases(library,rows,{environmentDigest})).stored,0);
+  assert.equal(library.list()[0].verifiedCases.length,2);
+  assert.equal(store.rows.length,1);
+});
+
+test('future-dated method evidence cannot authorize reuse', () => {
+  const now = Date.now();
+  const record = createConstructionMethodRecord({
+    methodId:'local_refine_sampling',technique:'local_refine',environmentDigest,storedAt:now+1000,
+    verifiedCases:['Cup','Shell'].map(object=>({object,situation:measurement({object,lostFeatures:['lost_sharp_edges']}),quality:{preserved:true,coveragePercent:100}}))
+  });
+  assert.equal(assessConstructionMethodReuse(record,{environmentDigest,now,situation:measurement({object:'Tray',lostFeatures:['lost_sharp_edges']})}).reason,'CONSTRUCTION_METHOD_STALE');
+});
+
+
+test('performance preference requires bracketed evidence and retains conflicting measurements', () => {
+  const now = Date.now();
+  const make = (methodId, times) => createConstructionMethodRecord({
+    methodId, technique:'local_refine', environmentDigest, storedAt:now,
+    verifiedCases: times.map(([vertices,elapsedMs],i)=>({
+      object:'Part'+i, caseId:methodId+'-'+i,
+      situation:measurement({vertices,lostFeatures:['lost_sharp_edges']}),
+      quality:{preserved:true,coveragePercent:100}, cost:{elapsedMs}
+    }))
+  });
+  const fast = make('fast_method',[[200,10],[800,20]]);
+  const slow = make('slow_method',[[200,40],[800,60]]);
+  const context = {now,environmentDigest,situation:measurement({object:'Unseen',vertices:400,lostFeatures:['lost_sharp_edges']})};
+  const result = compareConstructionPerformance([slow,fast],context);
+  assert.equal(result.status,'advisory_preference');
+  assert.equal(result.identity,fast.identity);
+  assert.equal(result.requiresVerification,true);
+  const conflict = make('fast_method',[[200,10],[800,20],[200,100]]);
+  assert.equal(compareConstructionPerformance([conflict,slow],context).reason,'PERFORMANCE_RANGES_OVERLAP');
+  assert.equal(compareConstructionPerformance([fast,slow],{...context,environmentDigest:otherEnvironment}).reason,'ALTERNATIVES_UNMEASURED');
+  assert.equal(compareConstructionPerformance([fast,slow],{...context,situation:{...context.situation,vertices:1000}}).reason,'WORKLOAD_OUTSIDE_EVIDENCE');
 });

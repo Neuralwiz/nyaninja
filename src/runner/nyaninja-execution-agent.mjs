@@ -501,6 +501,7 @@ export class NyaNinjaExecutionAgent extends Agent {
         (telemetry.diskPerTaskBytes !== undefined && (!Number.isSafeInteger(telemetry.diskPerTaskBytes) || telemetry.diskPerTaskBytes < 1)) ||
         typeof telemetry.runtimeId !== "string" || !telemetry.runtimeId ||
         !Number.isSafeInteger(telemetry.observedAtMs) ||
+        telemetry.observedAtMs > Date.now() ||
         Date.now() - telemetry.observedAtMs > 15_000) {
       throw new Error("EXECUTION_CAPACITY_TELEMETRY_INVALID");
     }
@@ -524,7 +525,8 @@ export class NyaNinjaExecutionAgent extends Agent {
         cached?.schema === TOOLCHAIN_CACHE_SCHEMA &&
         Array.isArray(cached.toolchain) && cached.toolchain.length > 0 && cached.toolchain.length <= 12 &&
         requiredToolchain.every(name => cached.toolchain.some(tool => tool?.name === name)) &&
-        (!cached.containerInstanceId || cached.containerInstanceId === instanceForReuse?.instanceId);
+        typeof cached.containerInstanceId === "string" && cached.containerInstanceId.length > 0 &&
+        cached.containerInstanceId === instanceForReuse?.instanceId;
       await this.flushContainerSnapshot();
       const observed = JSON.parse(await runPython(container, COMPUTER_OBSERVE_SCRIPT, reuseToolchain ? { toolchain: cached.toolchain } : {}));
       if (observed?.schema !== "nyaninja/linux-computer-observation/v1" ||
@@ -1075,6 +1077,21 @@ export class NyaNinjaExecutionAgent extends Agent {
         const workspaceImport = await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
         await guard.assertCurrent();
         const shellBudget = await this.deriveAdaptiveShellBudget(4);
+        await guard.assertCurrent();
+        if (shellBudget.source === "resource-telemetry" && shellBudget.maxParallelism === 0) {
+          return {
+            schema: "nyaninja/terminal-batch-result/v1",
+            status: "partial", reason: "TERMINAL_RESOURCE_CAPACITY_EXHAUSTED",
+            successfulCount: 0, failedCount: request.commands.length,
+            commandCount: request.commands.length,
+            commands: request.commands.map(item => ({
+              id: item.id, command: item.command, cwd: item.cwd, exitCode: null,
+              success: false, errorCode: "TERMINAL_RESOURCE_CAPACITY_EXHAUSTED"
+            })),
+            mode: "parallel_read_only", workspaceRevision: workspaceSnapshot?.revision ?? null,
+            workspaceImport, shellBudget
+          };
+        }
         const batch = await executeReadOnlyTerminalBatch({
           container, commands: request.commands,
           readHeadTail, terminalText, maxOutputBytes: MAX_TERMINAL_OUTPUT_BYTES,
@@ -1087,6 +1104,7 @@ export class NyaNinjaExecutionAgent extends Agent {
       return {
         schema: "nyaninja/terminal-batch-result/v1",
         ...batch,
+        shellBudget,
         mode: "parallel_read_only",
         workspaceRevision: workspaceSnapshot?.revision ?? null,
         workspaceImport

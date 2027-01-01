@@ -259,7 +259,7 @@ export function assessConstructionMethodReuse(record, {
     return refuse('CONSTRUCTION_METHOD_ENVIRONMENT_CHANGED');
   }
   const storedAt = Date.parse(record.storedAt ?? '');
-  if (!Number.isFinite(storedAt) || now - storedAt > CONSTRUCTION_METHOD_MAX_AGE_MS) return refuse('CONSTRUCTION_METHOD_STALE');
+  if (!Number.isFinite(now) || !Number.isFinite(storedAt) || storedAt > now || now - storedAt > CONSTRUCTION_METHOD_MAX_AGE_MS) return refuse('CONSTRUCTION_METHOD_STALE');
   const objects = new Set((record.verifiedCases ?? []).map(item => item.object));
   if (objects.size < CONSTRUCTION_METHOD_MIN_CASES) return refuse('CONSTRUCTION_METHOD_INSUFFICIENT_CASES');
   const current = situationFromMeasurement(situation ?? {});
@@ -424,7 +424,7 @@ function measuredSamples(rows) {
           object: output.name,
           lostFeatures,
           coveragePercent,
-          vertices: Number.isFinite(output.vertices) ? output.vertices : requested?.args?.maxVertices ?? null,
+          vertices: Number.isFinite(output.vertices) ? output.vertices : null,
           maxVertices: Number.isFinite(output.tradeoff?.maxVertices) ? output.tradeoff.maxVertices
             : Number.isFinite(requested?.args?.maxVertices) ? requested.args.maxVertices : null,
           preserved: output.featureReport?.preserved === true && lostFeatures.length === 0 && !(coveragePercent != null && coveragePercent < 95),
@@ -438,7 +438,7 @@ function measuredSamples(rows) {
         },
         cost: {
           vertices: Number.isFinite(output.vertices) ? output.vertices : null,
-          elapsedMs: Number.isFinite(output.meshingElapsedMs) ? output.meshingElapsedMs : null
+          elapsedMs: Number.isFinite(output.meshingElapsedMs) && output.meshingElapsedMs > 0 ? output.meshingElapsedMs : null
         }
       });
     }
@@ -586,6 +586,7 @@ export function createConstructionMethodLibrary({ projectMemoryStore, projectId,
     },
     async remember(record) {
       if (record?.schema !== CONSTRUCTION_METHOD_SCHEMA) fail('CONSTRUCTION_METHOD_INVALID');
+      if (revoked.has(record.identity)) fail('CONSTRUCTION_METHOD_REVOKED');
       if (!SHA256.test(record.evidenceDigest ?? '') || digestValue(evidenceBody(record)) !== record.evidenceDigest ||
           digestValue(identityBody(record)) !== record.identity) fail('CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
       await persist(record, 'stored');
@@ -634,18 +635,24 @@ export async function ingestVerifiedConstructionCases(library, rows, { environme
   }
   let stored = 0;
   for (const [methodId, cases] of grouped) {
-    const existing = library.list().find(item => item.methodId === methodId && item.environmentDigest === environmentDigest);
-    const merged = [...(existing?.verifiedCases ?? [])];
-    for (const item of cases) {
-      if (!merged.some(prior => prior.object === item.object && prior.caseId === item.caseId)) merged.push(item);
+    const now = Date.now();
+    const histories = library.list().filter(item => Number.isFinite(Date.parse(item.storedAt)) && Date.parse(item.storedAt) <= now && now - Date.parse(item.storedAt) <= CONSTRUCTION_METHOD_MAX_AGE_MS && item.methodId === methodId && item.environmentDigest === environmentDigest && item.version === '1.0.0' && item.technique === cases[0].technique && digestValue(identityBody(item)) === item.identity && digestValue(evidenceBody(item)) === item.evidenceDigest);
+    const existing = histories.slice().sort((a,b) => Date.parse(b.storedAt) - Date.parse(a.storedAt))[0];
+    const merged = [];
+    const seen = new Set();
+    for (const item of [...histories.flatMap(history => history.verifiedCases), ...cases]) {
+      const key = JSON.stringify([item.object, item.caseId]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(item);
     }
     const record = createConstructionMethodRecord({
       methodId,
       technique: cases[0].technique,
       environmentDigest,
       verifiedCases: merged,
-      knownFailures: existing?.knownFailures ?? [],
-      lessons: existing?.lessons ?? [],
+      knownFailures: [...new Map(histories.flatMap(history => history.knownFailures ?? []).map(item => [JSON.stringify([item.object,item.reason]),item])).values()],
+      lessons: [...new Map(histories.flatMap(history => history.lessons ?? []).map(item => [JSON.stringify([item.claim,item.status,item.measurement]),item])).values()],
       quality: cases.at(-1).quality,
       cost: cases.at(-1).cost,
       origin: origin ?? existing?.origin ?? null
@@ -656,4 +663,38 @@ export async function ingestVerifiedConstructionCases(library, rows, { environme
     }
   }
   return { stored, methods: library.list().length };
+}
+
+
+// Advisory performance comparison: never extrapolate across an unobserved
+// crossover or treat missing timings as zero. Correctness admission is separate.
+export function compareConstructionPerformance(records, { situation, environmentDigest, now = Date.now() } = {}) {
+  const size = situation?.vertices;
+  if (!Number.isFinite(size) || size <= 0) return { status: 'experiment_required', reason: 'WORKLOAD_UNMEASURED' };
+  const eligible = (Array.isArray(records) ? records : []).filter(record =>
+    assessConstructionMethodReuse(record, { situation, environmentDigest, now }).reusable);
+  if (eligible.length < 2) return { status: 'experiment_required', reason: 'ALTERNATIVES_UNMEASURED' };
+  const current = situationFromMeasurement(situation);
+  const profiles = eligible.map(record => {
+    const samples = record.verifiedCases.filter(item =>
+      item.situation.defectClass === current.defectClass &&
+      item.situation.hardTransition === current.hardTransition &&
+      item.situation.primitiveFusionCeiling === current.primitiveFusionCeiling &&
+      item.situation.disconnected === current.disconnected &&
+      item.situation.thinWall === (situation.thinWall === true) &&
+      item.situation.cavity === (situation.cavity === true) &&
+      Number.isFinite(item.situation.vertices) && item.situation.vertices > 0 &&
+      Number.isFinite(item.cost.elapsedMs) && item.cost.elapsedMs > 0);
+    const lower = samples.filter(item => item.situation.vertices <= size).sort((a,b) => b.situation.vertices-a.situation.vertices)[0];
+    const upper = samples.filter(item => item.situation.vertices >= size).sort((a,b) => a.situation.vertices-b.situation.vertices)[0];
+    if (!lower || !upper) return null;
+    const bracket = samples.filter(item => item.situation.vertices >= lower.situation.vertices && item.situation.vertices <= upper.situation.vertices);
+    const timings = bracket.map(item => item.cost.elapsedMs);
+    return { identity: record.identity, minMs: Math.min(...timings), maxMs: Math.max(...timings) };
+  });
+  if (profiles.some(item => !item)) return { status: 'experiment_required', reason: 'WORKLOAD_OUTSIDE_EVIDENCE' };
+  const winners = profiles.filter(item => profiles.every(other => other === item || item.maxMs < other.minMs));
+  return winners.length === 1
+    ? { status: 'advisory_preference', identity: winners[0].identity, profiles, requiresVerification: true }
+    : { status: 'experiment_required', reason: 'PERFORMANCE_RANGES_OVERLAP', profiles };
 }

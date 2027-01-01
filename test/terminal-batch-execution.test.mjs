@@ -79,3 +79,19 @@ test('one failed terminal diagnostic remains isolated while sibling diagnostics 
   assert.equal(result.commands.find(item => item.id === 'ok').success, true);
   assert.equal(result.commands.find(item => item.id === 'bad').errorCode, 'CONTAINER_COMMAND_UNAVAILABLE');
 });
+
+
+test('terminal timing distinguishes elapsed time from unmeasured CPU and memory', async () => {
+  const request = validateTerminalBatchInput({commands:[{id:'probe',command:'pwd'},{id:'second',command:'ls'}]});
+  const result = await executeReadOnlyTerminalBatch({
+    container:{exec:async()=>({stdout:stream('/workspace'),stderr:stream(''),exitCode:Promise.resolve(0)})},
+    commands:request.commands,readHeadTail,terminalText,maxOutputBytes:40000,maxParallelism:1
+  });
+  const timing = result.commands[0].timing;
+  assert.ok(Number.isFinite(timing.elapsedMs) && timing.elapsedMs >= 0);
+  assert.ok(timing.dispatchToSettlementMs >= 0 && timing.dispatchToSettlementMs <= timing.elapsedMs);
+  assert.equal(timing.cpuTimeMs,null);
+  assert.equal(timing.peakMemoryBytes,null);
+  assert.equal(result.timing.parallelismLimit,1);
+  assert.ok(result.timing.elapsedMs >= timing.elapsedMs);
+});
