@@ -369,3 +369,17 @@ test('new creative techniques use explicit dependencies rather than names', () =
   assert.equal(reuseVerifiedCreativeTechnique(technique, changed).reusable, false);
   assert.throws(() => proposeCreativeTechnique({ kind: 'unknown_solver', evidenceDigests: ['a'.repeat(64)] }), /DEPENDENCIES_REQUIRED/);
 });
+
+test('plant trial hypotheses require exact scene and workspace revision', () => {
+  const defect = { kind: 'foot_sliding', object: 'Rig', bone: 'Foot',
+    sceneDigest: 'a'.repeat(64), workspaceRevision: 7 };
+  const trial = { status: 'measured', applied: false, reviewable: true,
+    armature: 'Rig', bone: 'Foot', sceneDigest: defect.sceneDigest, workspaceRevision: 7 };
+  const formulate = plantTrial => formulateCreativeRepairHypothesis({ defect: { ...defect, plantTrial } });
+  assert.equal(formulate(trial).status, 'measured_only');
+  assert.equal(formulate({ ...trial, workspaceRevision: 6 }).status, 'not_run');
+  assert.equal(formulate({ ...trial, workspaceRevision: undefined }).status, 'not_run');
+  assert.equal(formulate({ ...trial, sceneDigest: 'b'.repeat(64) }).status, 'not_run');
+  assert.equal(formulateCreativeRepairHypothesis({ defect: { ...defect, workspaceRevision: undefined,
+    plantTrial: { ...trial, workspaceRevision: undefined } } }).status, 'not_run');
+});
