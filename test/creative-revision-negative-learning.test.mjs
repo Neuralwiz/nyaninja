@@ -6,7 +6,7 @@ import {
 } from '../src/core/creative-revision-loop.mjs';
 
 const hypothesis = Object.freeze({
-  id: 'h1',
+  id: 'h1', status: 'open',
   defect: 'unnatural_connection',
   intervention: { op: 'inspect', args: { name: 'Root' } }
 });
@@ -36,12 +36,13 @@ test('a definitive rejected repair produces scoped negative knowledge', () => {
     after: { defects: [{ kind: 'unnatural_connection' }] }
   });
   assert.equal(judgment.decision, 'reject');
-  const projected = projectRejectedCreativeRepair({ hypothesis, judgment });
+  assert.equal(projectRejectedCreativeRepair({ hypothesis, judgment }).status, 'not_run');
+  const projected = projectRejectedCreativeRepair({ hypothesis, judgment: { decision: 'reject', accepted: false, independentComparisonVerified: true, reason: 'INDEPENDENT_ASSESSMENT_DID_NOT_IMPROVE' } });
   assert.equal(projected.status, 'recorded');
   assert.equal(projected.hypothesisId, 'h1');
   assert.equal(projected.defect, 'unnatural_connection');
   assert.equal(projected.retrySameIntervention, false);
-  assert.equal(projected.reason, 'REVISION_DID_NOT_REDUCE_DEFECTS');
+  assert.equal(projected.reason, 'INDEPENDENT_ASSESSMENT_DID_NOT_IMPROVE');
 });
 
 test('real measured improvement without an independent visual verdict stays reviewable', () => {
