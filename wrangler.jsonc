@@ -3,50 +3,156 @@
   "name": "nyaninja-repair-control",
   "main": "src/runner/worker.mjs",
   "compatibility_date": "2026-12-03",
-  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "compatibility_flags": [
+    "nodejs_compat",
+    "global_fetch_strictly_public"
+  ],
   "workers_dev": false,
   "preview_urls": false,
   "routes": [
-    { "pattern": "nyaninja.cryptchat.chat", "custom_domain": true },
-    { "pattern": "artifacts.cryptchat.chat", "custom_domain": true }
+    {
+      "pattern": "nyaninja.cryptchat.chat",
+      "custom_domain": true
+    },
+    {
+      "pattern": "artifacts.cryptchat.chat",
+      "custom_domain": true
+    }
   ],
-  "limits": { "cpu_ms": 120000 },
+  "limits": {
+    "cpu_ms": 120000
+  },
   "vars": {
     "ACCESS_TEAM_DOMAIN": "blue-paper-daba.cloudflareaccess.com",
     "ACCESS_AUD": "1d067369c8b93831c45d5fddd331a03b62a7d891028895c7feb79eef552270c2",
     "STUDIO_PUBLIC_ORIGIN": "https://nyaninja.cryptchat.chat",
-    "ARTIFACT_PUBLIC_ORIGIN": "https://artifacts.cryptchat.chat"
+    "ARTIFACT_PUBLIC_ORIGIN": "https://artifacts.cryptchat.chat",
+    "MCP_OAUTH_ENABLED": "false"
   },
   "observability": {
-    "enabled": true, "head_sampling_rate": 1, "redact_query_string": true,
-    "logs": { "enabled": true, "head_sampling_rate": 1, "invocation_logs": false },
-    "traces": { "enabled": true, "head_sampling_rate": 0.1 }
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "redact_query_string": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": false
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
   },
-  "version_metadata": { "binding": "CF_VERSION_METADATA" },
+  "version_metadata": {
+    "binding": "CF_VERSION_METADATA"
+  },
   "durable_objects": {
     "bindings": [
-      { "name": "REPAIR_COORDINATOR", "class_name": "RepairCoordinator" },
-      { "name": "NYANINJA_EXECUTION", "class_name": "NyaNinjaExecutionAgent" },
-      { "name": "NYANINJA_REPAIR_SANDBOX", "class_name": "NyaNinjaRepairSandbox" },
-      { "name": "CHAT_RUN_HOST", "class_name": "NyaNinjaChatRunHost" }
+      {
+        "name": "REPAIR_COORDINATOR",
+        "class_name": "RepairCoordinator"
+      },
+      {
+        "name": "NYANINJA_EXECUTION",
+        "class_name": "NyaNinjaExecutionAgent"
+      },
+      {
+        "name": "NYANINJA_REPAIR_SANDBOX",
+        "class_name": "NyaNinjaRepairSandbox"
+      },
+      {
+        "name": "CHAT_RUN_HOST",
+        "class_name": "NyaNinjaChatRunHost"
+      }
     ]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["RepairCoordinator"] },
-    { "tag": "v2", "new_sqlite_classes": ["NyaNinjaExecutionAgent"] },
-    { "tag": "v3", "new_sqlite_classes": ["NyaNinjaRepairSandbox"] },
-    { "tag": "v4", "new_sqlite_classes": ["NyaNinjaChatRunHost"] }
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "RepairCoordinator"
+      ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "NyaNinjaExecutionAgent"
+      ]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": [
+        "NyaNinjaRepairSandbox"
+      ]
+    },
+    {
+      "tag": "v4",
+      "new_sqlite_classes": [
+        "NyaNinjaChatRunHost"
+      ]
+    }
   ],
-  "assets": { "directory": "./demo/studio", "binding": "ASSETS", "run_worker_first": true },
-  "browser": { "binding": "BROWSER" },
-  "r2_buckets": [{ "binding": "GAME_ASSETS", "bucket_name": "nyaninja-game-assets" }],
-  "worker_loaders": [{ "binding": "LOADER" }],
+  "assets": {
+    "directory": "./demo/studio",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "browser": {
+    "binding": "BROWSER"
+  },
+  "r2_buckets": [
+    {
+      "binding": "GAME_ASSETS",
+      "bucket_name": "nyaninja-game-assets"
+    }
+  ],
+  "worker_loaders": [
+    {
+      "binding": "LOADER"
+    }
+  ],
   "ratelimits": [
-    { "name": "CHAT_RATE_LIMITER", "namespace_id": "41001", "simple": { "limit": 10, "period": 60 } },
-    { "name": "API_RATE_LIMITER", "namespace_id": "41002", "simple": { "limit": 120, "period": 60 } }
+    {
+      "name": "CHAT_RATE_LIMITER",
+      "namespace_id": "41001",
+      "simple": {
+        "limit": 10,
+        "period": 60
+      }
+    },
+    {
+      "name": "API_RATE_LIMITER",
+      "namespace_id": "41002",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
   ],
   "containers": [
-    { "class_name": "NyaNinjaExecutionAgent", "scheduling_policy": "durable_object", "images": { "base": { "image": "registry.cloudflare.com/60aa46c0b3fbb2c5db5894476ab018eb/nyaninja-repair-control-nyaninjaexecutionagent-base@sha256:18f25358f841f5042af4cb5131e91355c4431e13dee65802b69f9e5041db36cd" } } },
-    { "class_name": "NyaNinjaRepairSandbox", "scheduling_policy": "durable_object", "images": { "base": { "image": "registry.cloudflare.com/60aa46c0b3fbb2c5db5894476ab018eb/nyaninja-repair-control-nyaninjaexecutionagent-base@sha256:18f25358f841f5042af4cb5131e91355c4431e13dee65802b69f9e5041db36cd" } } }
+    {
+      "class_name": "NyaNinjaExecutionAgent",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "base": {
+          "image": "registry.cloudflare.com/60aa46c0b3fbb2c5db5894476ab018eb/nyaninja-repair-control-nyaninjaexecutionagent-base@sha256:18f25358f841f5042af4cb5131e91355c4431e13dee65802b69f9e5041db36cd"
+        }
+      }
+    },
+    {
+      "class_name": "NyaNinjaRepairSandbox",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "base": {
+          "image": "registry.cloudflare.com/60aa46c0b3fbb2c5db5894476ab018eb/nyaninja-repair-control-nyaninjaexecutionagent-base@sha256:18f25358f841f5042af4cb5131e91355c4431e13dee65802b69f9e5041db36cd"
+        }
+      }
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "OAUTH_KV",
+      "id": "a7e1fd39ec164e2ba2aee0a580392344"
+    }
   ]
 }

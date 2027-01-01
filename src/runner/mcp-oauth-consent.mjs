@@ -89,7 +89,9 @@ Ingen terminalexekvering eller skrivåtkomst.</p>
 
       const projectKey =
         projectAccessKeyFromRequest(request, projectId) ??
-        await resolveWorkspaceProjectKey(request, env, projectId);
+        await resolveWorkspaceProjectKey(
+          request, env, projectId, { existingOnly: true }
+        );
 
       if (!projectKey) return reject();
 

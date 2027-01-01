@@ -48,7 +48,6 @@ export default {
 
     if (
       env.MCP_OAUTH_ENABLED === 'true' &&
-      env.OAUTH_KV &&
       url.origin === env.STUDIO_PUBLIC_ORIGIN &&
       (
         url.pathname === '/mcp' ||
@@ -56,6 +55,13 @@ export default {
         url.pathname.startsWith('/.well-known/oauth-')
       )
     ) {
+      if (!env.OAUTH_KV) {
+        return new Response('MCP unavailable', {
+          status: 503,
+          headers: { 'cache-control': 'no-store' }
+        });
+      }
+
       const provider = createMcpOAuthProvider({
         origin: env.STUDIO_PUBLIC_ORIGIN,
         consentHandler: mcpConsentHandler
