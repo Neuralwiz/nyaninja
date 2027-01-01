@@ -674,9 +674,13 @@ export function compareConstructionPerformance(records, { situation, environment
   const eligible = (Array.isArray(records) ? records : []).filter(record =>
     assessConstructionMethodReuse(record, { situation, environmentDigest, now }).reusable);
   if (eligible.length < 2) return { status: 'experiment_required', reason: 'ALTERNATIVES_UNMEASURED' };
+  const current = situationFromMeasurement(situation);
   const profiles = eligible.map(record => {
     const samples = record.verifiedCases.filter(item =>
-      item.situation.defectClass === situationFromMeasurement(situation).defectClass &&
+      item.situation.defectClass === current.defectClass &&
+      item.situation.hardTransition === current.hardTransition &&
+      item.situation.primitiveFusionCeiling === current.primitiveFusionCeiling &&
+      item.situation.disconnected === current.disconnected &&
       item.situation.thinWall === (situation.thinWall === true) &&
       item.situation.cavity === (situation.cavity === true) &&
       Number.isFinite(item.situation.vertices) && item.situation.vertices > 0 &&
@@ -684,7 +688,9 @@ export function compareConstructionPerformance(records, { situation, environment
     const lower = samples.filter(item => item.situation.vertices <= size).sort((a,b) => b.situation.vertices-a.situation.vertices)[0];
     const upper = samples.filter(item => item.situation.vertices >= size).sort((a,b) => a.situation.vertices-b.situation.vertices)[0];
     if (!lower || !upper) return null;
-    return { identity: record.identity, minMs: Math.min(lower.cost.elapsedMs,upper.cost.elapsedMs), maxMs: Math.max(lower.cost.elapsedMs,upper.cost.elapsedMs) };
+    const bracket = samples.filter(item => item.situation.vertices >= lower.situation.vertices && item.situation.vertices <= upper.situation.vertices);
+    const timings = bracket.map(item => item.cost.elapsedMs);
+    return { identity: record.identity, minMs: Math.min(...timings), maxMs: Math.max(...timings) };
   });
   if (profiles.some(item => !item)) return { status: 'experiment_required', reason: 'WORKLOAD_OUTSIDE_EVIDENCE' };
   const winners = profiles.filter(item => profiles.every(other => other === item || item.maxMs < other.minMs));
