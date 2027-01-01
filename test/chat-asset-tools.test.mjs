@@ -9,6 +9,9 @@ import { createLocalBlenderRunner } from '../src/adapters/blender/local-blender-
 import { createApplicationBridgeTools } from '../src/core/application-bridge-tools.mjs';
 import { createChatAssetTools } from '../src/core/chat-asset-tools.mjs';
 
+import { runAgent, runPolicy } from '../src/core/agent-loop.mjs';
+import { ToolRegistry } from '../src/core/tool-registry.mjs';
+
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const digest = value => createHash('sha256').update(value).digest('hex');
 const blenderAvailable = await createLocalBlenderRunner({
@@ -104,6 +107,23 @@ test('engine manifest import stores a Blender GLB with DNA and Studio chatAsset'
     assert.equal(imported.independentVerification, 'not_run');
     assert.equal(imported.assetRevision.glbSha256, constructed.glb.sha256);
     assert.equal(memory.files.has(imported.dnaPath), true);
+
+    // Exercise the real importer through Operator without a prior export receipt.
+    const registry = new ToolRegistry().register(tools.find(tool => tool.name === 'chat_asset_import_engine_manifest'));
+    let turn = 0;
+    const recovered = await runAgent({
+      runId: 'real-manifest-recovery', goal: 'Import existing model', registry,
+      authorizeTool: async () => ({ allowed: true }),
+      answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+      policy: runPolicy({ maxSteps: 3, maxToolCalls: 4 }),
+      model: { complete: async () => ++turn === 1
+        ? { kind: 'tool_calls', calls: [{ id: 'recover-1', name: 'chat_asset_import_engine_manifest', arguments: {
+          manifestPath: constructed.packaged.manifestPath, manifestSha256: constructed.packaged.manifestSha256
+        } }] }
+        : { kind: 'final', text: 'Import completed.' } }
+    });
+    assert.ok(recovered.receipts.some(row => row.name === 'chat_asset_import_engine_manifest' &&
+      row.status === 'ok' && row.output?.chatAsset?.sha256 === constructed.glb.sha256));
 
     const duplicate = await tools.find(tool => tool.name === 'chat_asset_import_engine_manifest').execute({
       manifestPath: constructed.packaged.manifestPath,
