@@ -147,6 +147,17 @@ jobs:
           mkdir -p node_modules
           ln -s "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright" node_modules/playwright
           node "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Install Blender for required manifest recovery proof
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y blender
+          blender --version
+      - name: Verify real Blender manifest recovery through Operator
+        env:
+          NYANINJA_REQUIRE_BLENDER: '1'
+          NYANINJA_MODEL_MODE: fixture
+        run: node --test test/chat-asset-tools.test.mjs
+
       - name: Run unit tests and required real-sandbox integration
         env:
           NYANINJA_REQUIRE_BWRAP: '1'
