@@ -59,3 +59,32 @@ test('an exhausted budget cannot be mistaken for a disproven technique', () => {
   assert.equal(judgment.decision, 'stop');
   assert.equal(projectRejectedCreativeRepair({ hypothesis, judgment }).status, 'not_run');
 });
+
+test('two failed absolute verdicts with fewer measured defects do not poison learning', () => {
+  const observation = (scene, revision, count) => ({
+    sceneDigest: scene.repeat(64), workspaceRevision: revision,
+    views: [{ view: 'front', sha256: scene.repeat(64), status: 'measured' }],
+    defects: Array.from({ length: count }, () => ({ kind: 'unnatural_connection' }))
+  });
+  const before = observation('a', 1, 3);
+  const after = observation('b', 2, 1);
+  const critic = o => ({
+    sceneDigest: o.sceneDigest, workspaceRevision: o.workspaceRevision,
+    visualQuality: 'failed', independentVisualAssessment: 'failed',
+    assessedRenders: o.views, renderSha256: o.views.map(v => v.sha256)
+  });
+  const input = { before, after, independentBefore: critic(before), independentAfter: critic(after) };
+  const judgment = judgeCreativeRevision(input);
+  assert.equal(judgment.decision, 'measured_only');
+  assert.equal(judgment.accepted, false);
+  assert.equal(judgment.visualQuality, 'failed');
+  assert.equal(judgment.independentComparisonVerified, true);
+  assert.equal(projectRejectedCreativeRepair({ hypothesis, judgment }).status, 'not_run');
+  const stale = judgeCreativeRevision({ ...input, independentAfter: { ...input.independentAfter, workspaceRevision: 1 } });
+  assert.equal(stale.decision, 'not_run');
+  const unchanged = judgeCreativeRevision({ ...input, after: { ...after, defects: before.defects } });
+  assert.equal(unchanged.decision, 'reject');
+  const unresolved = judgeCreativeRevision({ ...input, geometryTradeoffs: {} });
+  assert.equal(unresolved.decision, 'reject');
+  assert.equal(projectRejectedCreativeRepair({ hypothesis, judgment: unresolved }).status, 'not_run');
+});
