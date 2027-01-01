@@ -67,3 +67,12 @@ test('impossible observed outcome requires model revision instead of invented pr
   const selection=selectActiveResearchExperiment({prior:[{hypothesisId:'hypothesis_a',probability:1},{hypothesisId:'hypothesis_b',probability:0}],experiments:[perfect]});
   assert.throws(()=>updateActiveResearchPosterior({selection,outcomeId:'outcome_b',evidenceDigest:'b'.repeat(64)}),/MODEL_CONTRADICTION/);
 });
+
+
+test('does not select affordable experiments that cannot reduce uncertainty', () => {
+  const uninformative = { ...weak, outcomes: weak.outcomes.map(outcome => ({ ...outcome, likelihoods: outcome.likelihoods.map(item => ({ ...item, probability: 0.5 })) })) };
+  const selection = selectActiveResearchExperiment({ prior, experiments: [uninformative, perfect], maxCostUnits: 0 });
+  assert.equal(selection.status, 'no_information_gain');
+  assert.equal(selection.selectedExperimentId, null);
+  assert.equal(verifyActiveResearchSelection(selection), true);
+});
