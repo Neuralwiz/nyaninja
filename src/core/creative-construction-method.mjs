@@ -8,7 +8,7 @@ import { discoverNeuralGeometryProviders } from './neural-geometry-provider.mjs'
 import { deriveCreativeRequirements, deriveStructuralRequirements, projectCreativeProductionIntent, requiresNeuralCreativeProduction } from './creative-identity.mjs';
 import { deriveCreativeGeometryStructure, planCreativeConstructionComposition } from './creative-geometry-structure.mjs';
 import { BLENDER_BRIDGE_OPS } from './blender-operations.mjs';
-import { assessConstructionMethodReuse, situationFromMeasurement } from './construction-method-memory.mjs';
+import { assessConstructionMethodReuse, compareConstructionPerformance, situationFromMeasurement } from './construction-method-memory.mjs';
 import { verifyStructuralRequirements } from './creative-structural-verification.mjs';
 import { analyzeCapabilityPrerequisites, createCapabilityGraph } from './capability-graph.mjs';
 import { createAlgorithmContract } from './algorithm-contract.mjs';
@@ -440,7 +440,16 @@ function decidePartOperation({
     applicable[1].verifiedCases === best.verifiedCases &&
     applicable[1].storedAt === best.storedAt &&
     applicable[1].record.identity !== best.record.identity;
-  const deciding = tied ? null : best;
+  // Compare only equally specific, already admissible alternatives. Timing
+  // evidence cannot override structural applicability or grant execution.
+  const peers = applicable.filter(item => item.specificity === best?.specificity);
+  const performance = peers.length > 1
+    ? compareConstructionPerformance(peers.map(item => item.record), { situation, environmentDigest })
+    : null;
+  const preferred = performance?.status === 'advisory_preference'
+    ? peers.find(item => item.record.identity === performance.identity)
+    : null;
+  const deciding = preferred ?? (tied ? null : best);
   const operation = deciding?.operation ?? baseline;
   const changed = Boolean(deciding) && operation !== baseline;
   const applicability = deciding
@@ -456,6 +465,7 @@ function decidePartOperation({
     reason: changed ? methodReuseReason(deciding.record) : 'STRUCTURAL_PART_FORM',
     methodId: changed ? deciding.record.methodId : null,
     applicability,
+    performanceComparison: performance,
     reusedMethod: changed ? publicReusedMethod(deciding.record, deciding.verdict) : null
   });
 }
@@ -499,6 +509,7 @@ export function selectGeometryAlgorithms({
       reason: decision.reason,
       methodId: decision.methodId,
       applicability: decision.applicability,
+      performanceComparison: decision.performanceComparison,
       reusedMethod: decision.reusedMethod,
       situation
     });
