@@ -318,3 +318,16 @@ test('creative feedback forwards only current investigation briefs to the Operat
   assert.equal(result.next, 'formulate_and_test_intervention');
   assert.equal(result.visualQuality, 'not_run');
 });
+
+
+test('revision comparison rejects swapped view hashes and absent revision identity', () => {
+  const views = [{ view: 'front', sha256: 'a'.repeat(64), status: 'measured' }, { view: 'side', sha256: 'b'.repeat(64), status: 'measured' }];
+  const before = { sceneDigest: 'c'.repeat(64), workspaceRevision: 3, views, defects: [{}] };
+  const after = { ...before, sceneDigest: 'd'.repeat(64), workspaceRevision: 4, defects: [] };
+  const critic = (observation, verdict) => ({ sceneDigest: observation.sceneDigest, workspaceRevision: observation.workspaceRevision, visualQuality: verdict, independentVisualAssessment: verdict, assessedRenders: views, renderSha256: views.map(v => v.sha256) });
+  const independentBefore = critic(before, 'failed'), independentAfter = critic(after, 'passed');
+  assert.equal(judgeCreativeRevision({ before, after, independentBefore, independentAfter }).accepted, true);
+  const swapped = { ...independentAfter, assessedRenders: [{ ...views[0], sha256: views[1].sha256 }, { ...views[1], sha256: views[0].sha256 }] };
+  assert.equal(judgeCreativeRevision({ before, after, independentBefore, independentAfter: swapped }).accepted, false);
+  assert.equal(judgeCreativeRevision({ before, after: { ...after, workspaceRevision: null }, independentBefore, independentAfter: { ...independentAfter, workspaceRevision: null } }).accepted, false);
+});
