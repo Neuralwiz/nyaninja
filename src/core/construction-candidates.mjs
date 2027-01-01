@@ -134,7 +134,10 @@ export function measureCandidate(metrics, { receipts = [], observation, geometry
 }
 
 export function judgeCandidate(experiment, metrics) {
-  if (!Number.isFinite(metrics[experiment.objective.metric])) return { feasible: false, reason: 'OBJECTIVE_UNMEASURED' };
+  const missingMetrics = [...new Set([experiment.objective.metric, ...experiment.invariants.map(rule => rule.metric)])]
+    .filter(metric => !Number.isFinite(metrics[metric]));
+  if (!Number.isFinite(metrics[experiment.objective.metric])) return { feasible: false, reason: 'OBJECTIVE_UNMEASURED', missingMetrics };
+  if (missingMetrics.length) return { feasible: false, reason: 'INVARIANT_UNMEASURED', missingMetrics };
   const violated = experiment.invariants.filter(rule => {
     const value = metrics[rule.metric];
     if (!Number.isFinite(value)) return true;
