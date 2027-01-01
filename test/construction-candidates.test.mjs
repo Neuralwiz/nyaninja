@@ -144,3 +144,23 @@ test('unmeasured invariants are distinguished from measured violations', () => {
   const failed = judgeCandidate(plan, { 'size:Body:z': 2, 'topology:Body:closed': 0 });
   assert.equal(failed.reason, 'INVARIANT_VIOLATED:topology:Body:closed');
 });
+
+test('experiments support authored categorical strategies without predefined method names', () => {
+  const experiment = normalizeConstructionExperiment({
+    candidates: [
+      { id: 'a', parameters: { strategy: 'authored-field', adaptive: true } },
+      { id: 'b', parameters: { strategy: 'authored-sweep', adaptive: false } }
+    ],
+    objective: { metric: 'result:error', direction: 'minimize' }
+  });
+  const source = 'result = solve(inputs)';
+  const operations = [{ op: 'run_isolated_script', args: { source } }];
+  for (const candidate of experiment.candidates) {
+    const [bound] = bindCandidateOperations(operations, candidate.parameters);
+    assert.deepEqual(bound.args.inputs, candidate.parameters);
+    assert.equal(bound.args.source, source);
+  }
+  assert.throws(() => normalizeConstructionExperiment({
+    ...experiment, candidates: [{ id: 'a', parameters: { strategy: {} } }, experiment.candidates[1]]
+  }), /CANDIDATES_INVALID/);
+});
