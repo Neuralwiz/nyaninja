@@ -133,6 +133,7 @@ export function judgeCreativeRevision({
       decision: improved ? 'accept' : 'reject',
       reason: improved ? 'INDEPENDENT_ASSESSMENT_IMPROVED' : !geometryBound ? 'GEOMETRY_TRADEOFF_UNRESOLVED' : 'INDEPENDENT_ASSESSMENT_DID_NOT_IMPROVE',
       accepted: improved,
+      independentComparisonVerified: true,
       visualQuality: independentAfter?.visualQuality ?? 'not_run',
       measuredDefectsAreNotVisualQuality: true
     });
@@ -171,7 +172,10 @@ export function judgeCreativeRevision({
 export function projectRejectedCreativeRepair({ hypothesis = null, judgment = null } = {}) {
   // Only a definitive, independently evaluated rejection is negative knowledge.
   // Incomplete observation, budget stop and measured-only review are not failed techniques.
-  if (!isRecord(hypothesis) || !isRecord(judgment) || judgment.decision !== 'reject' || judgment.accepted !== false) {
+  if (!isRecord(hypothesis) || !isRecord(judgment) || judgment.decision !== 'reject' || judgment.accepted !== false ||
+      judgment.independentComparisonVerified !== true ||
+      judgment.reason !== 'INDEPENDENT_ASSESSMENT_DID_NOT_IMPROVE' ||
+      hypothesis.status !== 'open' || !isRecord(hypothesis.intervention)) {
     return Object.freeze({ status: 'not_run', reason: 'NO_REJECTED_REPAIR' });
   }
   return Object.freeze({
