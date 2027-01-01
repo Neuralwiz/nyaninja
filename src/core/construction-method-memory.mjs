@@ -259,7 +259,7 @@ export function assessConstructionMethodReuse(record, {
     return refuse('CONSTRUCTION_METHOD_ENVIRONMENT_CHANGED');
   }
   const storedAt = Date.parse(record.storedAt ?? '');
-  if (!Number.isFinite(storedAt) || now - storedAt > CONSTRUCTION_METHOD_MAX_AGE_MS) return refuse('CONSTRUCTION_METHOD_STALE');
+  if (!Number.isFinite(now) || !Number.isFinite(storedAt) || storedAt > now || now - storedAt > CONSTRUCTION_METHOD_MAX_AGE_MS) return refuse('CONSTRUCTION_METHOD_STALE');
   const objects = new Set((record.verifiedCases ?? []).map(item => item.object));
   if (objects.size < CONSTRUCTION_METHOD_MIN_CASES) return refuse('CONSTRUCTION_METHOD_INSUFFICIENT_CASES');
   const current = situationFromMeasurement(situation ?? {});
@@ -634,8 +634,12 @@ export async function ingestVerifiedConstructionCases(library, rows, { environme
   }
   let stored = 0;
   for (const [methodId, cases] of grouped) {
-    const existing = library.list().find(item => item.methodId === methodId && item.environmentDigest === environmentDigest);
-    const merged = [...(existing?.verifiedCases ?? [])];
+    const histories = library.list().filter(item => item.methodId === methodId && item.environmentDigest === environmentDigest && item.version === '1.0.0' && item.technique === cases[0].technique && digestValue(identityBody(item)) === item.identity && digestValue(evidenceBody(item)) === item.evidenceDigest);
+    const existing = histories.slice().sort((a,b) => Date.parse(b.storedAt) - Date.parse(a.storedAt))[0];
+    const merged = [];
+    for (const history of histories) for (const item of history.verifiedCases) {
+      if (!merged.some(prior => prior.object === item.object && prior.caseId === item.caseId)) merged.push(item);
+    }
     for (const item of cases) {
       if (!merged.some(prior => prior.object === item.object && prior.caseId === item.caseId)) merged.push(item);
     }
