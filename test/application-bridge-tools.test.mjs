@@ -16,7 +16,7 @@ const blenderAvailable = await createLocalBlenderRunner({
   scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
 }).observe().then(observation => observation.blenderAvailable === true).catch(() => false);
 
-function toolsFor(workspace, assessVisuals, missionRequirements = '') {
+function toolsFor(workspace, assessVisuals, missionRequirements = '', projectCoordinator) {
   const localBlender = createLocalBlenderRunner({
     workspace,
     scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
@@ -26,6 +26,7 @@ function toolsFor(workspace, assessVisuals, missionRequirements = '') {
     tools: Object.fromEntries(createApplicationBridgeTools({
       localBlender,
       assessVisuals,
+      projectCoordinator,
       projectId: 'bridge-tools',
       missionRequirements,
       getMissionRunFence: () => ({ projectId: 'bridge-tools', missionId: 'mission-bridge', runId: 'run-bridge', attemptId: 'attempt-1' })
@@ -93,6 +94,7 @@ test('render then save keeps the authored camera and restores a missing GLB from
 test('stale visual observation is refused and a faceted mesh can be repaired', { skip: !blenderAvailable }, async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-repair-'));
   try {
+    let revision = null;
     const { tools } = toolsFor(workspace, async ({ images, sceneDigest, workspaceRevision }) => ({
       assessment: { visualQuality: 'passed', dimensions: Object.fromEntries(CREATIVE_CRITIC_DIMENSIONS.map(name => [name, 'passed'])) },
       assessorId: 'mock-independent', generatorId: 'operator',
@@ -100,7 +102,10 @@ test('stale visual observation is refused and a faceted mesh can be repaired', {
       // the one-view follow-up exercises the correctly bound path.
       assessedRenders: images.slice(0, 1).map(({ view, sha256 }) => ({ view, sha256 })),
       sceneDigest, workspaceRevision
-    }));
+    }), '', {
+      getWorkspaceSnapshot: async () => ({ revision }),
+      writeWorkspaceFile: async () => {} // Local Blender persists the files in the temporary workspace.
+    });
     const constructed = await tools.application_invoke.execute({
       applicationId: 'blender',
       resetScene: true,
@@ -125,7 +130,7 @@ test('stale visual observation is refused and a faceted mesh can be repaired', {
     assert.equal(baseline.renderConfig.width, 512);
     assert.deepEqual(baseline.renderArtifactHashes, baseline.visual.views.filter(view => view.status === 'measured').map(view => view.sha256));
     assert.equal(baseline.grounded.defects[0].sceneDigest, constructed.applicationState.sceneDigest);
-    // This local runner has no project coordinator, hence no authoritative revision.
+    // The snapshot has no authoritative revision yet.
     // A real defect may be observed, but repair proposals must fail closed.
     assert.equal(baseline.grounded.workspaceRevision, null);
     assert.deepEqual(baseline.repair.investigations, []);
@@ -135,6 +140,8 @@ test('stale visual observation is refused and a faceted mesh can be repaired', {
       operations: [{ op: 'transform', args: { name: 'Shell', location: [0.05, 0, 0.7] } }]
     });
     const stillFaceted = await tools.application_visual_observe.execute({ views: ['front'] });
+    assert.equal(stillFaceted.independentVisualAssessment, 'not_run');
+    assert.equal(stillFaceted.critic.reason, 'ASSESSMENT_CONTEXT_MISMATCH');
     assert.equal(stillFaceted.observation.objects.find(item => item.name === 'Shell').shadeSmooth, false);
 
     const repaired = await tools.application_invoke.execute({
@@ -142,7 +149,9 @@ test('stale visual observation is refused and a faceted mesh can be repaired', {
       operations: [{ op: 'shade_smooth', args: { name: 'Shell' } }]
     });
     assert.equal(repaired.status, 'ok');
+    revision = 2;
     const after = await tools.application_visual_observe.execute({ views: ['front'] });
+    assert.equal(after.grounded.workspaceRevision, revision);
     assert.equal(after.independentVisualAssessment, 'passed');
     assert.equal(after.observation.objects.find(item => item.name === 'Shell').shadeSmooth, true);
     assert.equal(after.visual.defects.some(item => item.kind === 'faceted_surface'), false);
