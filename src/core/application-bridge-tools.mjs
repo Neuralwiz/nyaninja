@@ -1980,7 +1980,8 @@ export function createApplicationBridgeTools({
             critic: {
               visualQuality: critic.visualQuality, independentVisualAssessment: critic.independentVisualAssessment,
               sceneDigest: critic.sceneDigest ?? null, workspaceRevision: critic.workspaceRevision ?? null,
-              renderSha256: critic.renderSha256 ?? []
+              renderSha256: critic.renderSha256 ?? [],
+              assessedRenders: critic.assessedRenders ?? []
             }
           }, fence());
         }
