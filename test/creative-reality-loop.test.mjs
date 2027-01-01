@@ -199,8 +199,10 @@ test('revision judgment does not treat measured defects as visual quality', () =
     decision: 'reject', accepted: false, independentComparisonVerified: true,
     reason: 'INDEPENDENT_ASSESSMENT_DID_NOT_IMPROVE'
   } });
-  assert.equal(verifiedNegative.status, 'recorded');
-  assert.equal(verifiedNegative.retrySameIntervention, false);
+  // An unbound legacy operation cannot establish a causal hypothesis.
+  assert.equal(hypothesis.intervention, null);
+  assert.equal(hypothesis.status, 'not_run');
+  assert.equal(verifiedNegative.status, 'not_run');
   assert.equal(projectRejectedCreativeRepair({ hypothesis, judgment: {
     decision: 'reject', accepted: false, independentComparisonVerified: true,
     reason: 'GEOMETRY_TRADEOFF_UNRESOLVED'
