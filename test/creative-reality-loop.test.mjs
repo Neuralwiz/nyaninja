@@ -306,3 +306,15 @@ test('creative hypotheses distinguish unresolved investigations and revision ide
   assert.notEqual(changed.id, pending.id);
   assert.equal(changed.next, 'obtain_grounded_evidence');
 });
+
+
+test('creative feedback forwards only current investigation briefs to the Operator', () => {
+  const sceneDigest = 'a'.repeat(64), workspaceRevision = 3;
+  const current = { kind: 'weak_silhouette', sceneDigest, workspaceRevision, next: 'formulate_and_test_intervention' };
+  const result = creativeRealityFeedback([{ kind: 'tool', name: 'application_visual_observe', status: 'ok', output: {
+    workspaceRevision, observation: { sceneDigest }, repair: { investigations: [current, { ...current, workspaceRevision: 2 }] }
+  } }], 3);
+  assert.deepEqual(result.investigations, [current]);
+  assert.equal(result.next, 'formulate_and_test_intervention');
+  assert.equal(result.visualQuality, 'not_run');
+});
