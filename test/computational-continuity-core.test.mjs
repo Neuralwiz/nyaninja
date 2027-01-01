@@ -143,3 +143,19 @@ test('continuity experiment requires second-mission reuse and independent retest
   assert.equal(incompatible.status, 'failed');
   assert.equal(incompatible.incompatibleEnvironmentRejected, true);
 });
+
+
+test('continuity rejects missing ownership and negative recovery budget', () => {
+  const state = { missionId: 'mission', remainingUsd: 1, evidenceDigest: sha('evidence') };
+  assert.equal(preserveRecoveryIntegrity({before:state,after:state}).status,'failed');
+  const invalid = {...state,projectId:'project',remainingUsd:-1};
+  assert.equal(preserveRecoveryIntegrity({before:invalid,after:invalid}).status,'failed');
+});
+
+test('reuse benefit requires positive measured improvement and integer cache hits', () => {
+  const verification = {status:'passed',independent:true};
+  for (const [coldMs,warmMs,cacheHits] of [[-1,-2,1],[10,-1,1],[10,10,1],[10,5,0.5],[10,5,Infinity]]) {
+    assert.equal(laboratoryReuseBenefit({coldMs,warmMs,cacheHits,independentVerification:verification}).eligible,false);
+  }
+  assert.equal(laboratoryReuseBenefit({coldMs:10,warmMs:5,cacheHits:1,independentVerification:verification}).eligible,true);
+});
