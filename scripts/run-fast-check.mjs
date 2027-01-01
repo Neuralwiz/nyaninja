@@ -19,9 +19,10 @@ function changedFiles(base, head) {
       const unstaged = output.split('\n').map(file => file.trim()).filter(Boolean);
       const staged = execFileSync('git', ['diff', '--name-only', '--cached'], { encoding: 'utf8' })
         .split('\n').map(file => file.trim()).filter(Boolean);
-      return [...new Set([...unstaged, ...staged])];
-    } catch {
-      return [];
+      const untracked = execFileSync('git', ['ls-files', '--others', '--exclude-standard', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
+      return [...new Set([...unstaged, ...staged, ...untracked])];
+    } catch (error) {
+      throw new Error('FAST_CHECK_DIFF_UNAVAILABLE', { cause: error });
     }
   }
   const output = execFileSync('git', ['diff', '--name-only', base, head || 'HEAD'], { encoding: 'utf8' });
@@ -34,7 +35,7 @@ export function runFastCheck({ base = '', head = 'HEAD', files = null } = {}) {
   const scope = classifyVerificationScope(changed);
   const steps = [];
 
-  const diff = spawnSync('git', ['diff', '--check', ...(base ? [base, head || 'HEAD'] : [])], { encoding: 'utf8' });
+  const diff = spawnSync('git', ['diff', '--check', ...(base ? [base, head || 'HEAD'] : ['HEAD'])], { encoding: 'utf8' });
   steps.push({ name: 'diff-check', status: diff.status === 0 ? 'passed' : 'failed' });
   if (diff.status !== 0) {
     return { schema: 'nyaninja/fast-check/v1', status: 'failed', durationMs: Date.now() - started, changedFiles: changed, steps, output: (diff.stdout || '') + (diff.stderr || '') };
