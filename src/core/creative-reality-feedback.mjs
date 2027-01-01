@@ -31,6 +31,7 @@ export function creativeRealityFeedback(rows = [], revision = null) {
         schema: 'nyaninja/creative-reality-feedback/v1',
         revision,
         next: 'reobserve_changed_asset',
+        toolHints: Object.freeze(['application_visual_observe']),
         visualQuality: 'not_run',
         reason: 'STALE_WORKSPACE_REVISION'
       });
@@ -41,7 +42,8 @@ export function creativeRealityFeedback(rows = [], revision = null) {
         (laterScene !== undefined && (!laterScene || laterScene !== scene))) {
       return Object.freeze({
         schema: 'nyaninja/creative-reality-feedback/v1', revision,
-        next: 'reobserve_changed_asset', visualQuality: 'not_run',
+        next: 'reobserve_changed_asset',
+        toolHints: Object.freeze(['application_visual_observe']), visualQuality: 'not_run',
         reason: 'SCENE_CHANGED_OR_UNBOUND'
       });
     }
