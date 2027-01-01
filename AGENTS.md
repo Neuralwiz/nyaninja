@@ -14,6 +14,16 @@
 12. Report exact commit SHA, checks run, checks not run, and whether CI/runtime/browser/deployment evidence exists.
 13. Active development has one shared Autonomous Engineering Core: Operator, Mission, policy, journal, evidence, verification, recovery and production Worker health. Creative construction, web production, repository stewardship and application intelligence are applications of that same core, not separate engines. Pause robotics and new specialist expansion unless a change is required to keep the shared runtime, CI or production Worker healthy. Preserve existing code and project data. Follow [Engineering core focus](docs/strategy/engineering-core-focus-2026-12-21.md).
 
+## Integration-first decision rule
+
+Our goal is to reach the point where the question is no longer how to make NyaNinja more intelligent, but what to use its intelligence for.
+
+- Identify and remove the most limiting factors for system coherence and functional interoperability.
+- Prefer verified end-to-end integration, semantic integrity and consolidation over architectural expansion. Reuse or remove redundant paths only after inspecting callers and preserving unique contracts.
+- Close existing verification and delivery blockers before starting unrelated work. A new intelligence component requires a demonstrated gap that existing components cannot close.
+- Measure success by unfamiliar tasks completed, independently verified outcomes, recovery, cost and transfer of verified methods—not module count.
+- Use the active [engineering core focus](docs/strategy/engineering-core-focus-2026-12-21.md) as the sole strategic queue. Dated audits, experiments and future designs are reference material, not instructions to implement.
+
 ## Product and source ownership
 
 - The canonical ownership/reuse rules are in [Ecosystem source-of-truth and selective adaptation](docs/architecture/ecosystem-source-of-truth.md). Read it before cross-repository work or any new agent/browser/runtime capability.
