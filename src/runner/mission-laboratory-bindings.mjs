@@ -219,8 +219,11 @@ function acceptanceDigest(inspected) {
   return SHA256.test(inspected?.acceptanceTestDigest ?? '') ? inspected.acceptanceTestDigest : null;
 }
 
-function remoteMatches(remote) {
-  return typeof remote === 'string' && remote.toLowerCase().includes(PRODUCT_REPOSITORY.toLowerCase());
+export function remoteMatches(remote) {
+  if (typeof remote !== 'string') return false;
+  const expected = PRODUCT_REPOSITORY.toLowerCase();
+  const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([a-z0-9_.-]+\/[a-z0-9_.-]+)$/i.exec(remote);
+  return match !== null && match[1].replace(/\.git$/i, '').toLowerCase() === expected;
 }
 
 function scopedWrite(path, allowedWritePaths) {
