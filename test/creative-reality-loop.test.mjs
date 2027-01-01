@@ -258,3 +258,16 @@ test('creative feedback cannot recommend repairs from unbound observations', () 
     assert.equal(result.reason, 'SCENE_CHANGED_OR_UNBOUND');
   }
 });
+
+
+test('independent critic cannot attest matching absent or invalid revisions', () => {
+  const renders = [{ view: 'front', sha256: 'a'.repeat(64) }];
+  for (const revision of [null, -1, 1.5]) {
+    const result = assessCreativeVisualsIndependently({ renders, assessedRenders: renders,
+      sceneDigest: 'b'.repeat(64), assessmentSceneDigest: 'b'.repeat(64),
+      workspaceRevision: revision, assessmentWorkspaceRevision: revision,
+      assessorId: 'critic', generatorId: 'generator', assessment: { visualQuality: 'passed' } });
+    assert.equal(result.reason, 'ASSESSMENT_CONTEXT_MISMATCH');
+    assert.equal(result.visualQuality, 'not_run');
+  }
+});
