@@ -31,7 +31,7 @@ function describeBoundRead(tool) {
   }
   return {
     ...tool,
-    annotations: { ...tool.annotations, readOnlyHint: true },
+    annotations: { ...tool.annotations, readOnlyHint: tool.name !== 'nyaninja.chat' },
     inputSchema: {
       ...schema, properties,
       required: schema.required.filter(key => key !== 'projectId')
