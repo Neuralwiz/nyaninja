@@ -1704,7 +1704,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   let closingBuildUsed = runtime.journal.entries.some(row => row.name === 'project_build' && row.output?.closingRetest === true);
   // Set only while the run itself performs the closing retest after the model has finished.
   let closingRetestRequested = false;
-  let rollbackRetestInProgress = false;
+  let rollbackRetestBaseline = null;
   let lastBuiltRevision = null;
   if (!localModelSelected && env.XAI_API_KEY) {
   registry.register({
@@ -3155,7 +3155,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         // The closing build is reserved for the run's own retest of the final source; the model gets the six.
         const closingBuild = projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS && !closingBuildUsed && closingRetestRequested;
         if (closingBuild) { closingBuildUsed = true; emit({ type: 'build.closing_build_started', revision: snapshot.revision }); }
-        if (projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS && !closingBuild && !rollbackRetestInProgress) {
+        if (projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS && !closingBuild && !rollbackRetestBaseline) {
           emit({ type: 'build.project_build_limit_reached', revision: snapshot.revision, attempts: projectBuildAttempts });
           return {
             schema: 'nyaninja/project-build-result/v1',
@@ -3172,7 +3172,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             note: 'Your builds for this run are used. Stop editing: when you finish, NyaNinja builds and playtests the final source once more automatically and appends that ledger to your answer.'
           };
         }
-        if (!rollbackRetestInProgress) projectBuildAttempts++;
+        if (!rollbackRetestBaseline) projectBuildAttempts++;
         lastBuiltRevision = snapshot.revision;
         activeGameArtifact = null;
         let result;
@@ -3804,7 +3804,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             const quality = await observeGameBuild({
               build: completedBuild, contract: gameRequirementContract, fence: currentMissionRunFence(),
               journal: runtime.journal, coordinator: projectCoordinator, previous: previousObservations,
-              currentAssetDigest, isAvailable: name => registry.get(name)?.availability === true, emit
+              rollbackRetestBaseline, currentAssetDigest, isAvailable: name => registry.get(name)?.availability === true, emit
             });
             if (quality) completedBuild.qualityFeedback = quality;
             else completedBuild.qualityFeedback = {
@@ -3850,8 +3850,11 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           });
         }
         projectBuildResults.set(buildKey, completedBuild);
-        if (!rollbackRetestInProgress && confirmedGameRegression(completedBuild.qualityFeedback)) {
-          rollbackRetestInProgress = true;
+        if (!rollbackRetestBaseline && confirmedGameRegression(completedBuild.qualityFeedback)) {
+          rollbackRetestBaseline = {
+            revision: completedBuild.qualityFeedback.baselineRevision,
+            artifactDigest: completedBuild.qualityFeedback.baselineDigest
+          };
           try {
             completedBuild.regressionRollback = await rollbackConfirmedGameRegression({
               quality: completedBuild.qualityFeedback,
@@ -3865,7 +3868,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               })
             });
           } finally {
-            rollbackRetestInProgress = false;
+            rollbackRetestBaseline = null;
           }
         }
         return completedBuild;

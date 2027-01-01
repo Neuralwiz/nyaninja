@@ -17,7 +17,8 @@ const agent = Object.assign(Object.create(NyaNinjaExecutionAgent.prototype), {
   ctx:{storage:artifacts}, env:bindings, terminalQueue:Promise.resolve()
 });
 const origin = 'https://mission.test';
-const env = {XAI_API_KEY:'fixture', RECEIPT_SIGNING_KEY_CONFIGURED:true, GAME_ASSETS:{get:async()=>null},
+const artifactOrigin = 'https://artifacts.mission.test';
+const env = {STUDIO_PUBLIC_ORIGIN:origin, ARTIFACT_PUBLIC_ORIGIN:artifactOrigin, XAI_API_KEY:'fixture', RECEIPT_SIGNING_KEY_CONFIGURED:true, GAME_ASSETS:{get:async()=>null},
   REPAIR_COORDINATOR:{getByName:id=>{assert.equal(id,projectId);return project;}},
   NYANINJA_EXECUTION:{getByName:()=>agent}};
 const goal = 'Improve my existing puzzle game. Key J rotates the prism. Key K rings the bell.';
@@ -51,8 +52,8 @@ agent.executeBrowserScoped = async ({missionFence,code})=>{
 };
 await page.route('**/*',async route=>{
   const url = route.request().url();
-  if(!url.startsWith(origin+'/v1/projects/'+projectId+'/artifacts/'))return route.abort();
-  const response = await handleRepairControlRequest(new Request(url),env);
+  if(!url.startsWith(artifactOrigin+'/v1/projects/'+projectId+'/artifacts/'))return route.abort();
+  const response = await handleRepairControlRequest(new Request(url,{headers:await route.request().allHeaders()}),env);
   await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
 });
 const originalFetch=globalThis.fetch;
@@ -68,20 +69,20 @@ globalThis.fetch=async(_url,init)=>{
     expectedSha256:JSON.parse(latest.output).output.sha256,content:html(a,b)});
   let next=finish;
   turn++;
-  if(turn===1)assert.match(messages,/game_inspect_project.*function_call_output.*projectIntelligence/);
-  if(phase && turn===1)assert.match(state,/historicalOnly.*project:bell.ring/);
+  if(!phase && turn===1)assert.match(messages,/game_inspect_project.*function_call_output.*projectIntelligence/);
+  if(phase && turn===1)assert.match(state,/collect_evidence.*project:bell.ring.*advisory_only/);
   if(!phase) {
     if(turn===1)next=call('game_register_requirements',{objectives,gameDesign});
     if(turn===2)next=call('project_build');
   } else if(turn<12) {
     if(state.includes('review_candidate'))next=finish;
     else if(state.includes('verify_changed_source'))next=call('project_build');
-    else if(state.includes('retain_baseline') && !messages.includes('NOT FINISHED'))next=finish;
-    else if(state.includes('retain_baseline') && !inspectedRegression) {
-      assert.match(state,/prism\.turn/);
+    else if(state.includes('collect_evidence') && state.includes('baselineRevision":1') && !messages.includes('NOT FINISHED'))next=finish;
+    else if(state.includes('collect_evidence') && state.includes('baselineRevision":1') && !inspectedRegression) {
+      assert.match(state,/bell\.ring/);
       assert.match(state,/workspace_search/);
       inspectedRegression=true;
-      next=call('workspace_search',{query:'KeyJ'});
+      next=call('workspace_search',{query:'KeyK'});
     } else if(typeof latest?.output === "string" && JSON.parse(latest.output).output?.path === "index.html" && latest.output.includes("totalChars")) {
       observedGuard ||= messages.includes('NOT FINISHED');
       next=write(observedGuard?1:0,1);
@@ -99,7 +100,11 @@ async function chat(message){
   const done=stream.split('\n').filter(line=>line.startsWith('data: ')).map(line=>JSON.parse(line.slice(6))).findLast(item=>item.runId&&item.projectOutcome);
   if(!done)throw new Error(stream.slice(-900));
   assert.equal(done.missionId,missionId);
-  assert.equal(done.status,'completed',done.reason);
+  assert.equal(done.status, phase ? 'completed' : 'completed_with_caveat', done.reason);
+  if (!phase) {
+    assert.equal(done.projectOutcome.reason, 'GAME_CLAIMS_UNPROVEN');
+    assert.equal(done.projectOutcome.gameplayStatus, 'partial');
+  }
   assert.equal(done.missionResponsePersisted,true);
   assert.equal(done.missionRunPersisted,true);
   assert.equal(done.activityPersistenceStatus,'durable');
@@ -133,14 +138,23 @@ try {
   phase++;
   project=new RepairCoordinator({storage}, bindings);
   const {done,builds,rows}=await chat('Continue improving this game');
-  assert.equal(builds.length,2);
-  assert.equal(builds[0].qualityFeedback.baselineDigest,prior.builds[0].artifactManifest.artifactDigest);
-  assert.deepEqual(builds[0].qualityFeedback.regressions,['project:prism.turn']);
+  // Resuming the same journal includes the original build and the rollback retest.
+  assert.equal(done.runId,prior.done.runId);
+  assert.deepEqual(builds.map(b=>b.workspaceRevision),[1,2,3,4]);
+  assert.equal(builds[0].artifactManifest.artifactDigest,prior.builds[0].artifactManifest.artifactDigest);
+  assert.equal(builds[1].regressionRollback?.status,'verified');
+  assert.equal(builds[1].regressionRollback.artifactDigest,builds[2].artifactManifest.artifactDigest);
+  assert.equal(builds[3].claimLedger.summary.proven,3);
+  assert.equal(builds[1].qualityFeedback.baselineDigest,prior.builds[0].artifactManifest.artifactDigest);
+  assert.deepEqual(builds[1].qualityFeedback.regressions,['project:prism.turn']);
   assert.ok(inspectedRegression && rows.some(r=>r.name==='workspace_search' && r.status==='ok'));
-  assert.ok(observedGuard && rows.some(r=>r.output?.reason==='GAME_REGRESSION'));
+  assert.ok(observedGuard && rows.some(r=>r.output?.reason==='GAME_QUALITY_ACTION_PENDING'));
+  assert.equal(builds[2].qualityFeedback.baselineDigest,builds[0].artifactManifest.artifactDigest);
+  assert.deepEqual(builds[2].qualityFeedback.regressions,[]);
+  assert.equal(builds[2].qualityFeedback.selected.objectiveId,'bell.ring');
   assert.equal(done.projectOutcome.status,'passed');
   assert.equal(done.projectOutcome.qualityFeedback.recommendation,'review_candidate');
-  assert.equal(done.workspaceRevision,3);
+  assert.equal(done.workspaceRevision,4);
   assert.equal(done.projectOutcome.qualityFeedback.promotionAuthorized,false);
-  console.log('Verified two Worker runs, three signed builds and the resumed Mission in Chromium',browser.version());
+  console.log('Verified two Worker requests, four signed builds and the resumed Mission in Chromium',browser.version());
 } finally { globalThis.fetch=originalFetch; await browser.close(); }

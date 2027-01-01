@@ -27,7 +27,7 @@ const STOP_WORDS = new Set([
   'och', 'att', 'som', 'för', 'med', 'den', 'det', 'en', 'ett', 'på', 'av',
   'ska', 'skall', 'inte', 'alla', 'fritt', 'faktiskt', 'nedtill', 'delar',
   'fungerar', 'består', 'bestar', 'hänger', 'hanger', 'sitta', 'ihop',
-  'rendera', 'bild', 'resultatet', 'verifiera', 'kraven', 'hårda', 'harda',
+  'leverera', 'hänga', 'hanga', 'rendera', 'bild', 'resultatet', 'verifiera', 'kraven', 'hårda', 'harda',
   'tak', 'minuter', 'total', 'tid', 'modellkostnad', 'usd', 'bygg', 'gå',
   'gar', 'under', 'över', 'nedtill', 'upp', 'ned', 'marken', 'ground',
   'golvet', 'floor', 'modell', 'modellen', '3d', 'strukturellt',
@@ -450,6 +450,7 @@ function normalizeStructuredRequirements(input) {
     kind: String(item?.kind ?? 'unknown'),
     subject: item?.subject ? singular(item.subject) : null,
     relation: item?.relation ?? null,
+    ...(item?.via ? { via: singular(item.via) } : {}),
     object: item?.object ? singular(item.object) : null
   }));
   const unresolved = [

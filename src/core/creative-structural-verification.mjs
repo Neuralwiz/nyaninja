@@ -323,7 +323,17 @@ export function verifyStructuralRequirements({
               }));
               continue;
             }
-            hangingAttached = touches(measured);
+            // A hanging payload can be clear of its support. Both contacts
+            // must use the same declared, measured connector instance.
+            const suspension = structural.constraints.find(row => row.kind === 'suspended'
+              && row.subject === constraint.subject && row.object === constraint.object && row.via);
+            hangingAttached = suspension
+              ? pairedTargets(subjects, objectsFor(suspension.via))
+                .find(pair => pair.subject === subject).targets.some(via =>
+                  via !== subject && via !== object &&
+                  touches(measurementFor(observation, 'non_penetration', subject.name, via.name)) &&
+                  touches(measurementFor(observation, 'non_penetration', via.name, object.name)))
+              : touches(measured);
             if (!hangingAttached) {
               unsatisfied.push(Object.freeze({
                 kind: 'elevation',

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -8,7 +9,7 @@ import { createDurableObjectProjectWorkspaceStore } from '../src/core/durable-ob
 import { godotBuildInputs } from '../src/runner/project-binary-assets.mjs';
 import { projectMutation } from '../src/runner/project-outcome.mjs';
 
-export async function setupBinding(bytes, beforeGodotBind) {
+export async function setupBinding(bytes, beforeGodotBind, engineFiles) {
   const projectId = 'c'.repeat(32);
   const rows = new Map(), objects = new Map();
   const storage = { transactionSync: fn => fn(), kv: {
@@ -36,9 +37,20 @@ export async function setupBinding(bytes, beforeGodotBind) {
     .map(tool => [tool.name, tool.execute]));
   const create = (path, content) => workspace.writeFile({ path, content, mode: 'create' });
   await create('project.godot', 'config_version=5\n[application]\nconfig/name="Citadel"\n');
-  const payloadPath = 'assets/model.b64';
-  const payload = await create(payloadPath, Buffer.from(bytes).toString('base64'));
-  const imported = await tools.chat_asset_import_candidate({ payloadPath, payloadSha256: payload.sha256 });
+  let imported;
+  if (engineFiles) {
+    const manifestPath = 'assets/construction/' + createHash('sha256').update(bytes).digest('hex') + '/manifest.json';
+    const manifest = await create(manifestPath, engineFiles.get(manifestPath));
+    for (const { path } of JSON.parse(engineFiles.get(manifestPath)).chunks) {
+      await create(path, engineFiles.get(path));
+    }
+    imported = await tools.chat_asset_import_engine_manifest({ manifestPath, manifestSha256: manifest.sha256 });
+    assert.equal(imported.sha256, createHash('sha256').update(bytes).digest('hex'));
+  } else {
+    const payloadPath = 'assets/model.b64';
+    const payload = await create(payloadPath, Buffer.from(bytes).toString('base64'));
+    imported = await tools.chat_asset_import_candidate({ payloadPath, payloadSha256: payload.sha256 });
+  }
   assert.equal(imported.status, 'candidate_stored', JSON.stringify(imported).slice(0, 400));
   assert.equal(imported.godotBinding.candidateId, imported.assetId);
   assert.equal(imported.godotBinding.candidateSha256, imported.sha256);

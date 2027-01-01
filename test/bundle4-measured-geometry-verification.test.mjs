@@ -212,3 +212,29 @@ test('real headless Blender fails a grounded base with a floating disconnected a
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+test('suspension requires measured contact at both ends of the same chain', () => {
+  const mesh = (name, bottom, top) => ({
+    name, type: 'MESH', semanticId: name.toLowerCase(), meshIdentity: 'a'.repeat(64), vertices: 24,
+    bounds: { min: [0, 0, bottom], max: [1, 1, top], size: [1, 1, top-bottom] }
+  });
+  const requirements = {
+    parts: [{ name: 'tower', count: 1 }, { name: 'lamp', count: 1 }, { name: 'chain', count: 2 }],
+    constraints: [
+      { kind: 'suspended', subject: 'lamp', object: 'tower', via: 'chain' },
+      { kind: 'elevation', subject: 'lamp', relation: 'below', object: 'tower' }
+    ]
+  };
+  const pair = (a,b,distance) => ({ kind: 'non_penetration', a, b, distance, penetrating: false });
+  const check = extra => verifyStructuralRequirements({ requirements, observation: {
+    sceneDigest: 'f'.repeat(64),
+    objects: [mesh('Tower',0,3), mesh('Lamp',1.5,2), mesh('ChainA',2,3), mesh('ChainB',2,3)],
+    geometryMeasurements: { status: 'measured', pairs: [
+      pair('Lamp','Tower',0.6), pair('Lamp','ChainA',0.003), ...extra
+    ] }
+  } });
+  assert.equal(check([pair('ChainA','Tower',0.005)]).status, 'passed');
+  for (const extra of [[], [pair('ChainA','Tower',0.4)], [pair('ChainB','Tower',0.005)]]) {
+    assert.notEqual(check(extra).status, 'passed');
+  }
+});
