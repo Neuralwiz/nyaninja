@@ -585,3 +585,21 @@ test('Laboratory verifiers inspect the checkout leased to the current Mission', 
   assert.equal(verdict.status, 'passed');
   assert.deepEqual(seen, [fence]);
 });
+
+
+test('checkout verifier rejects repository substring impostors', async () => {
+  const fixture = laboratoryFixture();
+  const verifier = createLaboratoryMissionVerifierTools({ executionAgent: fixture.executionAgent, projectCoordinator: fixture.projectCoordinator }).find(item => item.name === 'mission_verify_laboratory_checkout');
+  const result = { repository: 'Neuralwiz/nyaninja', commitSha: COMMIT, boundExecutionIdentity: committedBoundIdentity({ missionId: 'mission-lab', taskId: 'checkout' }) };
+  const input = { task: { id: 'checkout', context: { toolArguments: { commitSha: COMMIT } } }, result, resultDigest: digest(result), missionId: 'mission-lab', projectId: 'a'.repeat(32), planDigest: 'f'.repeat(64) };
+  for (const [remote, expected] of [
+    ['https://github.com/Neuralwiz/nyaninja.git', 'passed'],
+    ['git@github.com:Neuralwiz/nyaninja.git', 'passed'],
+    ['https://github.com/Neuralwiz/nyaninja-fork.git', 'failed'],
+    ['https://example.com/Neuralwiz/nyaninja.git', 'failed'],
+    ['https://github.com/other/repo?target=Neuralwiz/nyaninja', 'failed']
+  ]) {
+    fixture.state.remote = remote;
+    assert.equal((await verifier.execute(input, committedContext('checkout'))).status, expected, remote);
+  }
+});
