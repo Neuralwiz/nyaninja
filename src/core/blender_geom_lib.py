@@ -4045,7 +4045,30 @@ def edit_region(obj, center, radius, transform):
 def _outside_vertices_preserved(before, after, epsilon=1e-6):
     if len(before) == 0:
         return True
-    for point in before:
+    if len(after) == 0 or not np.isfinite(before).all() or not np.isfinite(after).all():
+        return False
+    # Blender's KDTree uses single precision. Centering reduces loss of
+    # precision, but ambiguous matches still need the original float64 test.
+    from mathutils.kdtree import KDTree
+    origin = after[0]
+    centered = after - origin
+    queries = before - origin
+    if not np.isfinite(centered).all() or not np.isfinite(queries).all():
+        return False
+    # Exact coordinate matches are common and require no spatial query.
+    exact = {tuple(point) for point in after}
+    tree = KDTree(len(after))
+    for index, point in enumerate(centered):
+        tree.insert(tuple(point), index)
+    tree.balance()
+    for point, query in zip(before, queries):
+        if tuple(point) in exact:
+            continue
+        _, index, _ = tree.find(tuple(query))
+        if index is not None and float(np.linalg.norm(after[index] - point)) <= epsilon:
+            continue
+        # A float32 nearest neighbor can differ from the float64 nearest
+        # neighbor, so never reject solely on the approximate search.
         if float(np.min(np.linalg.norm(after - point, axis=1))) > epsilon:
             return False
     return True
