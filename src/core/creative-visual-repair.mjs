@@ -144,8 +144,12 @@ export function groundVisualDefects({
 export function proposeTargetedRepairs({ grounded = null, observation = null } = {}) {
   const defects = Array.isArray(grounded?.defects) ? grounded.defects : [];
   const operations = [];
+  const investigations = [];
   const used = new Set();
   for (const defect of defects) {
+    if (!/^[a-f0-9]{64}$/.test(defect.sceneDigest ?? '') || defect.sceneDigest !== observation?.sceneDigest ||
+        !Number.isSafeInteger(defect.workspaceRevision) || defect.workspaceRevision < 0 ||
+        defect.workspaceRevision !== observation?.workspaceRevision) continue;
     const sceneWide = ['underexposed_presentation', 'cropped_presentation', 'empty_silhouette'].includes(defect.kind);
     const key = sceneWide ? defect.kind : defect.kind + ':' + (defect.object ?? '');
     if (used.has(key)) continue;
@@ -155,61 +159,14 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
       if (correction) operations.push(correction);
       continue;
     }
-    if (defect.kind === 'underexposed_presentation') {
-      operations.push({ op: 'add_light', args: { name: 'RepairFill', kind: 'AREA', location: [-2.4, 2.2, 2.6], energy: 220 } });
-      continue;
-    }
-    if (defect.kind === 'cropped_presentation' || defect.kind === 'weak_silhouette' || defect.kind === 'empty_silhouette') {
-      const mesh = observation?.objects?.find(item => item.name === defect.object && item.type === 'MESH');
-      if (mesh) {
-        const scale = Array.isArray(mesh.scale) ? mesh.scale : [1, 1, 1];
-        const factor = defect.kind === 'cropped_presentation' ? 0.86 : 1.12;
-        operations.push({
-          op: 'transform',
-          args: { name: mesh.name, scale: scale.map(value => Number((value * factor).toFixed(4))) }
-        });
-      }
-      if (defect.kind !== 'empty_silhouette' && defect.object) {
-        operations.push({ op: 'shade_smooth', args: { name: defect.object } });
-      }
-      continue;
-    }
-    if ((defect.kind === 'surface_discontinuity' || defect.kind === 'faceted_surface') && defect.object) {
-      if (defect.kind === 'surface_discontinuity') {
-        operations.push({ op: 'subdivision_surface', args: { name: defect.object, levels: 1 } });
-      }
-      operations.push({ op: 'shade_smooth', args: { name: defect.object } });
-      continue;
-    }
-    if (defect.kind === 'low_silhouette_complexity' && (defect.object || defect.meshRegion)) {
-      const target = defect.object || defect.meshRegion;
-      operations.push({ op: 'unify_manifold', args: { name: target, voxelSize: 0.038, displace: 0.016 } });
-      continue;
-    }
-    if (defect.kind === 'flat_surface_response' && (defect.object || defect.meshRegion)) {
-      const target = defect.object || defect.meshRegion;
-      operations.push({
-        op: 'add_material',
-        args: {
-          name: defect.material || 'RepairSurface',
-          object: target,
-          roughness: 0.42,
-          metallic: 0.08
-        }
-      });
-      continue;
-    }
-    if (defect.kind === 'material_region' && defect.object) {
-      operations.push({
-        op: 'add_material',
-        args: { name: defect.material || 'RepairSurface', object: defect.object, roughness: 0.48, metallic: 0.12 }
-      });
-      continue;
-    }
-    if (defect.kind === 'joint_deformation' && defect.object) {
-      operations.push({ op: 'correct_weights', args: { mesh: defect.object } });
-      continue;
-    }
+    // Creative choices require context-specific experiments, not preset edits.
+    investigations.push(Object.freeze({
+      kind: defect.kind, repairClass: defect.repairClass ?? 'inspect',
+      object: defect.object ?? null, view: defect.view ?? null,
+      sceneDigest: defect.sceneDigest, workspaceRevision: defect.workspaceRevision,
+      next: 'formulate_and_test_intervention',
+      preserveUnaffected: true
+    }));
     // Motion trials are evidence only. Never replace the active clip with a generic action.
   }
   return Object.freeze({
@@ -217,6 +174,7 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
     regenerateEntireAsset: false,
     preserveUnaffected: true,
     operations: Object.freeze(operations.slice(0, 8)),
+    investigations: Object.freeze(investigations.slice(0, 8)),
     visualQuality: 'not_run',
     independentVerification: 'not_run'
   });
