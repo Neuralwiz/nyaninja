@@ -552,9 +552,11 @@ export function selectGeometryAlgorithms({
       effects: ['process', 'workspace.write', 'application.mutate']
     });
   }
-  const compositionSteps = stages.slice(0, 4);
+  const compositionSteps = stages;
   const allowedEffects = ['process', 'workspace.write', 'application.mutate'];
-  const compatibility = compositionSteps.length >= 2
+  const compatibility = compositionSteps.length > 4
+    ? Object.freeze({ compatible: false, reason: 'COMPOSITION_STEP_COUNT_UNSUPPORTED' })
+    : compositionSteps.length >= 2
     ? assessAlgorithmCompositionCompatibility({
       steps: compositionSteps,
       resourceBudget: { timeoutMs: 180_000 },
@@ -577,7 +579,7 @@ export function selectGeometryAlgorithms({
     } catch (error) {
       composition = Object.freeze({
         ...composition,
-        status: 'compatible_unverified',
+        status: 'rejected',
         reason: String(error?.message ?? error).slice(0, 80),
         verification: 'not_run'
       });
