@@ -88,3 +88,28 @@ test('two failed absolute verdicts with fewer measured defects do not poison lea
   assert.equal(unresolved.decision, 'reject');
   assert.equal(projectRejectedCreativeRepair({ hypothesis, judgment: unresolved }).status, 'not_run');
 });
+
+test('persisted independent assessment retains view identity across resumed revisions', () => {
+  const observation = (scene, revision, defects) => ({
+    sceneDigest: scene.repeat(64), workspaceRevision: revision, defects,
+    views: ['front', 'side'].map((view, i) => ({
+      view, sha256: (i ? 'c' : scene).repeat(64), status: 'measured'
+    }))
+  });
+  const before = observation('a', 1, [{ kind: 'unnatural_connection' }]);
+  const after = observation('b', 2, []);
+  const critic = (o, verdict) => ({
+    visualQuality: verdict, independentVisualAssessment: verdict,
+    sceneDigest: o.sceneDigest, workspaceRevision: o.workspaceRevision,
+    renderSha256: o.views.map(v => v.sha256),
+    assessedRenders: o.views.map(({ view, sha256 }) => ({ view, sha256 }))
+  });
+  const persisted = JSON.parse(JSON.stringify({ visual: before, critic: critic(before, 'failed') }));
+  const input = { before: persisted.visual, after, independentBefore: persisted.critic,
+    independentAfter: critic(after, 'passed') };
+  assert.equal(judgeCreativeRevision(input).decision, 'accept');
+  const { assessedRenders, ...legacy } = persisted.critic;
+  assert.equal(judgeCreativeRevision({ ...input, independentBefore: legacy }).decision, 'not_run');
+  const swapped = assessedRenders.map((v, i) => ({ ...v, sha256: assessedRenders[1 - i].sha256 }));
+  assert.equal(judgeCreativeRevision({ ...input, independentBefore: { ...persisted.critic, assessedRenders: swapped } }).decision, 'not_run');
+});
