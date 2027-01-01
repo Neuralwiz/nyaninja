@@ -136,3 +136,11 @@ test('missing defect and structural observations are not zero defects', () => {
     visual: { status: 'measured', defects: [] }
   }), { 'structure:unsatisfied': 0, 'visual:defects': 0 });
 });
+
+test('unmeasured invariants are distinguished from measured violations', () => {
+  const unknown = judgeCandidate(plan, { 'size:Body:z': 2 });
+  assert.equal(unknown.reason, 'INVARIANT_UNMEASURED');
+  assert.deepEqual(unknown.missingMetrics, ['topology:Body:closed']);
+  const failed = judgeCandidate(plan, { 'size:Body:z': 2, 'topology:Body:closed': 0 });
+  assert.equal(failed.reason, 'INVARIANT_VIOLATED:topology:Body:closed');
+});
