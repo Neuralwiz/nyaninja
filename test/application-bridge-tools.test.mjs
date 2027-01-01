@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createLocalBlenderRunner } from '../src/adapters/blender/local-blender-runner.mjs';
+import { deriveCreativeGeometryStructure } from '../src/core/creative-geometry-structure.mjs';
 import { createApplicationBridgeTools } from '../src/core/application-bridge-tools.mjs';
 import { CREATIVE_CRITIC_DIMENSIONS } from '../src/core/creative-visual-critic.mjs';
 import { inspectChatAssetGlb } from '../src/core/chat-asset-doctor.mjs';
@@ -378,4 +379,26 @@ test('authored sweep planning is reachable through application invoke and cannot
   assert.deepEqual(rejected.planning.operations, []);
   const ambiguous = await tools.application_invoke.execute({ applicationId: 'blender', authoredSkeleton, operations: [{ op: 'reset_scene', args: {} }] });
   assert.equal(ambiguous.reason, 'AUTHORED_SWEEP_REQUIRES_PLANNING_ONLY');
+});
+
+
+test('application invoke preserves authored coordinates through the native planning boundary', async () => {
+  const requirements = 'A strange creature with a mantle and two curling tentacles, connected to its body.';
+  const { tools } = toolsFor(tmpdir(), undefined, requirements);
+  const structure = deriveCreativeGeometryStructure(requirements);
+  const sweeps = structure.parts.flatMap(part => Array.from({ length: part.count ?? 1 }, (_, index) => ({
+    kind: 'sweep', name: part.role + '_' + index, semanticId: part.id ?? part.role,
+    points: [[index, 0, 0], [index + 0.1, 0.2, 0.4], [index + 0.3, 0.3, 1]], radii: [0.2, 0.3, 0.1]
+  })));
+  assert.ok(sweeps.length > 0);
+  const result = await tools.application_invoke.execute({ applicationId: 'blender', useDiscoveredComposition: true, authoredSkeleton: { sweeps } });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'BLENDER_PLANNING_COMPOSITION_ONLY');
+  assert.equal(result.planning.status, 'ready');
+  assert.equal(result.planning.planningOnly, true);
+  assert.equal(result.planning.recipeUsed, false);
+  const mesh = result.planning.operations.find(op => op.op === 'add_sdf_mesh');
+  assert.ok(mesh);
+  assert.deepEqual(mesh.args.primitives.map(p => p.points), sweeps.map(p => p.points));
+  assert.deepEqual(mesh.args.primitives.map(p => p.radii), sweeps.map(p => p.radii));
 });
