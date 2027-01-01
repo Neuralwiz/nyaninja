@@ -125,7 +125,10 @@ test('stale visual observation is refused and a faceted mesh can be repaired', {
     assert.equal(baseline.renderConfig.width, 512);
     assert.deepEqual(baseline.renderArtifactHashes, baseline.visual.views.filter(view => view.status === 'measured').map(view => view.sha256));
     assert.equal(baseline.grounded.defects[0].sceneDigest, constructed.applicationState.sceneDigest);
-    assert.ok(baseline.repair.investigations.some(item => item.kind === 'faceted_surface' && item.object === 'Shell'));
+    // This local runner has no project coordinator, hence no authoritative revision.
+    // A real defect may be observed, but repair proposals must fail closed.
+    assert.equal(baseline.grounded.workspaceRevision, null);
+    assert.deepEqual(baseline.repair.investigations, []);
 
     const failed = await tools.application_invoke.execute({
       applicationId: 'blender',
