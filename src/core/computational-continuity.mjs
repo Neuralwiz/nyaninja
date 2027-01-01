@@ -69,9 +69,9 @@ export function preserveRecoveryIntegrity({
     });
   }
   const checks = {
-    projectOwnership: before.projectId === after.projectId,
+    projectOwnership: typeof before.projectId === 'string' && before.projectId.trim().length > 0 && before.projectId === after.projectId,
     missionIdentity: typeof after.missionId === 'string' && after.missionId.length > 0,
-    budget: Number.isFinite(before.remainingUsd) && before.remainingUsd === after.remainingUsd,
+    budget: Number.isFinite(before.remainingUsd) && before.remainingUsd >= 0 && before.remainingUsd === after.remainingUsd,
     evidence: SHA256.test(before.evidenceDigest ?? '') && before.evidenceDigest === after.evidenceDigest,
     worldIdentity: !before.worldId || before.worldId === after.worldId
   };
@@ -111,7 +111,7 @@ export function deriveAdaptiveShellBudget({ telemetry, planMaxParallelism = 4 } 
 }
 
 export function laboratoryReuseBenefit({ coldMs, warmMs, cacheHits, independentVerification } = {}) {
-  const measured = Number.isFinite(coldMs) && Number.isFinite(warmMs) && cacheHits > 0 && warmMs <= coldMs;
+  const measured = Number.isFinite(coldMs) && coldMs > 0 && Number.isFinite(warmMs) && warmMs >= 0 && Number.isSafeInteger(cacheHits) && cacheHits > 0 && warmMs < coldMs;
   const verified = independentVerification?.status === 'passed' && independentVerification?.independent === true;
   return Object.freeze({
     eligible: measured && verified,
