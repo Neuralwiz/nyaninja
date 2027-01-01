@@ -284,3 +284,12 @@ test('creative defects request investigation instead of conflicting preset edits
   assert.ok(repair.investigations.every(item => item.next === 'formulate_and_test_intervention'));
   assert.deepEqual(proposeTargetedRepairs({ grounded, observation: { ...observation, workspaceRevision: 4 } }).investigations, []);
 });
+
+
+test('unresolved connections retain separate investigation targets', () => {
+  const observation = { sceneDigest: 'a'.repeat(64), workspaceRevision: 3, objects: ['Body', 'A', 'B'].map(name => ({ name, type: 'MESH' })) };
+  const grounded = groundVisualDefects({ observation, workspaceRevision: 3, defects: ['A', 'B'].map(parent => ({ kind: 'unnatural_connection', object: 'Body', parent })) });
+  const repair = proposeTargetedRepairs({ grounded, observation });
+  assert.deepEqual(repair.operations, []);
+  assert.deepEqual(repair.investigations.map(item => item.parent), ['A', 'B']);
+});
