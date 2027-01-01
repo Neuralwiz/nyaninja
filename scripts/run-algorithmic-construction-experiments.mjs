@@ -30,9 +30,28 @@ async function session(label, missionRequirements = '') {
     state.calls += 1;
     return tools[name].execute(input);
   };
+  // This isolated experiment has no production workspace coordinator.
+  // Track local observation epochs from measured scene and native artifact identity.
+  let observedIdentity = null;
+  let observationRevision = -1;
   return {
     invoke: (operations, extra = {}) => call('application_invoke', { applicationId: 'blender', operations, ...extra }),
-    observe: () => call('application_observe', {}),
+    observe: async () => {
+      const result = await call('application_observe', {});
+      if (result.status !== 'observed' ||
+          !/^[a-f0-9]{64}$/.test(result.sceneDigest ?? '') ||
+          !/^[a-f0-9]{64}$/.test(result.blendSha256 ?? '') ||
+          result.observation?.sceneDigest !== result.sceneDigest) {
+        throw new Error('EXPERIMENT_OBSERVATION_IDENTITY_MISSING');
+      }
+      const identity = result.sceneDigest + ':' + result.blendSha256;
+      if (identity !== observedIdentity) {
+        observationRevision += 1;
+        observedIdentity = identity;
+      }
+      return { ...result, workspaceRevision: observationRevision,
+        observation: { ...result.observation, workspaceRevision: observationRevision } };
+    },
     metrics: () => ({
       durationMs: Date.now() - state.started,
       toolCalls: state.calls,
@@ -147,7 +166,8 @@ const ground = (observed, verification) => groundVisualDefects({
   defects: verification.unsatisfied.filter(row => row.reason === 'PARTS_NOT_IN_CONTACT')
     .map(row => ({ kind: 'unnatural_connection', object: row.instance, parent: row.object })),
   observation: observed.observation,
-  sceneDigest: observed.sceneDigest
+  sceneDigest: observed.sceneDigest,
+  workspaceRevision: observed.workspaceRevision
 });
 const compare = (before, beforeVerification, after, afterVerification) => compareStructuralRevisions({
   before: beforeVerification, after: afterVerification,
@@ -159,6 +179,7 @@ const before = await repair.observe();
 const beforeVerification = verify(before);
 const beforeGrounded = ground(before, beforeVerification);
 const staleOps = proposeTargetedRepairs({ grounded: beforeGrounded, observation: before.observation }).operations;
+if (!staleOps.length) throw new Error('EXPERIMENT_INITIAL_REPAIR_NOT_PROPOSED');
 
 await repair.invoke([{ op: 'transform', args: { name: 'Arm', location: [2.4, 0, 0.3] } }], { expectedSceneDigest: before.sceneDigest });
 const worsened = await repair.observe();
@@ -181,6 +202,7 @@ const afterVerification = verify(after);
 const revision = compare(partial, partialVerification, after, afterVerification);
 const afterPair = pair(after, 'Arm', 'Core');
 const repairPassed = beforeVerification.status === 'failed' && worsening.status === 'regressed' &&
+  worsened.workspaceRevision > before.workspaceRevision &&
   staleProposal.operations.length === 0 && staleApply.status !== 'ok' &&
   partialVerification.status === 'failed' && repaired.status === 'ok' &&
   afterVerification.status === 'passed' && revision.status === 'improved' && revision.regressions.length === 0;
