@@ -8,7 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { CREATIVE_CRITIC_DIMENSIONS, creativeRenderCoverage } from '../core/creative-visual-critic.mjs';
 
 export const CREATIVE_VISUAL_ASSESSOR_ID = 'xai.visual-critic';
-const MAX_IMAGES = 4;
+const MAX_IMAGES = 12;
 const RESERVE_USD = 0.08;
 
 function extractJson(text) {
@@ -62,7 +62,7 @@ export function createCreativeVisualAssessor({
       reservationId,
       amountMicroUsd: Math.round(RESERVE_USD * 1_000_000)
     });
-    if (reserved?.reserved !== true) {
+    if (reserved?.reserved !== true || reserved?.duplicate === true) {
       return { assessment: null, assessorId: null, generatorId: 'operator', reason: 'MISSION_COST_CEILING_EXCEEDED' };
     }
     try {
@@ -120,7 +120,7 @@ export function createCreativeVisualAssessor({
         reservationId,
         actualMicroUsd: Math.round(RESERVE_USD * 1_000_000),
         costSource: 'conservative_estimate',
-        outcome: 'failed'
+        outcome: 'unknown'
       }).catch(() => {});
       return {
         assessment: null,

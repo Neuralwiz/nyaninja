@@ -135,7 +135,12 @@ export async function runCreativeComputeJob({
   log(emit, { type: 'creative.compute_planned', jobId: job.jobId, mode });
 
   const inventory = await projectCoordinator.listProjectAssets({ projectId });
-  const neuralRequired = mode !== 'procedural' && requiresNeuralCreativeProduction(brief);
+  const neuralConfigured = neuralRegistry?.get?.('fal-ai/trellis-2')?.available?.() === true ||
+    neuralRegistry?.get?.('trellis-turbo')?.available?.() === true;
+  // A brief may prefer neural geometry, but an unconfigured provider must not
+  // block the authorized local construction path. Explicit neural mode still rejects.
+  const neuralRequired = mode === 'neural' ||
+    (mode !== 'procedural' && neuralConfigured && requiresNeuralCreativeProduction(brief));
   const reused = inventory.find(asset => asset.role?.startsWith('creative-compute:' + job.jobId + ':') && asset.contentType === 'model/gltf-binary');
   if (reused) {
     if (neuralRequired && reused.role.includes(':factory:')) {

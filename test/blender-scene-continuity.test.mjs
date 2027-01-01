@@ -102,7 +102,7 @@ test('application discovery exposes valid Blender operation names and basic argu
   assert.deepEqual(result.blenderOperationCatalog.argumentHints.add_primitive.required, ['kind', 'name']);
 });
 
-test('repeated Blender observations reuse unchanged bridge and request without CAS writes', async () => {
+test('repeated Blender observations reuse unchanged bridge files and bind a fresh request identity', async () => {
   const files = new Map([
     ['assets/application/scene.blend', { path: '/workspace/assets/application/scene.blend', sha256: 'a'.repeat(64) }]
   ]);
@@ -112,7 +112,7 @@ test('repeated Blender observations reuse unchanged bridge and request without C
     listWorkspaceFiles: async () => [...files.values()],
     writeWorkspaceFile: async ({ path, content }) => {
       writes++;
-      files.set(path, { path: '/workspace/' + path,
+      files.set(path, { path: '/workspace/' + path, content,
         sha256: createHash('sha256').update(content).digest('hex') });
     },
     getWorkspaceExecutionSnapshot: async () => ({ files: [...files.values()] })
@@ -129,8 +129,17 @@ test('repeated Blender observations reuse unchanged bridge and request without C
   const first = await tools.application_observe.execute({});
   assert.equal(first.status, 'failed');
   assert.equal(writes, 3, 'first observation persists request, Blender bridge and geometry library');
+  const firstRequest = JSON.parse(files.get('assets/application/request.json').content);
+  const bridgeSha = files.get('assets/application/blender-bridge.py').sha256;
+  const geomSha = files.get('assets/application/blender_geom_lib.py').sha256;
   const second = await tools.application_observe.execute({});
   assert.equal(second.status, 'failed');
-  assert.equal(writes, 3, 'identical observation should not rewrite unchanged workspace files');
+  assert.equal(writes, 4, 'a repeated observation rewrites only the uniquely identified request');
+  const secondRequest = JSON.parse(files.get('assets/application/request.json').content);
+  assert.equal(typeof firstRequest.requestId, 'string');
+  assert.equal(typeof secondRequest.requestId, 'string');
+  assert.notEqual(secondRequest.requestId, firstRequest.requestId);
+  assert.equal(files.get('assets/application/blender-bridge.py').sha256, bridgeSha);
+  assert.equal(files.get('assets/application/blender_geom_lib.py').sha256, geomSha);
   assert.equal(executions, 2, 'observations still execute; only redundant storage writes are skipped');
 });

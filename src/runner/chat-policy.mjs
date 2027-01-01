@@ -372,13 +372,14 @@ export function isBoundedSourceInspectRequest(message = '') {
   const sourceInspection = sourceTool || isSourceInspectionRequest(value) || isRepositoryEngineeringRequest(value);
   // External URL reading is not repository inspection, even when the owner says read-only.
   if ((mentionsPublicUrlOrHost(value) || isReadOnlyUrlInquiry(value)) && !sourceInspection) return false;
-  const diagnosis = sourceInspection ||
-    /\b(?:inspect|investigate|review|analyze|diagnose|undersök\w*|granska\w*|analysera\w*|report|visa|läs|read)\b/i.test(value);
+  // Source-inspect scope is only for repository/source reads. A read-only
+  // investigation of runtime tools, applications or compute is not source
+  // inspection and must keep the authorized catalog.
+  if (!sourceInspection) return false;
   const mutating = isReadOnlyDiagnosisRequest(value)
     ? /\b(?:apply (?:the |this )?(?:patch|fix)|implement the|write the|edit the|commit)\b/i.test(value)
     : /\b(?:fix|repair|implement|refactor|debug|patch|write|edit|commit|publish|reparera\w*|implementera\w*|ändra)\b/i.test(value);
-  if (mutating) return false;
-  return diagnosis && (sourceInspection || !mentionsPublicUrlOrHost(value));
+  return !mutating;
 }
 
 export function chatModelForMessage({ message = '' } = {}) {
@@ -455,13 +456,16 @@ export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 
   const browserMission = isBrowserExecutionRequest(message) || isBrowserExecutionRequest(ownerGoal);
   const quickGame = isQuickBoundedGameRequest(message) && !browserMission;
   const resourcePlan = composeAdaptiveResourcePlan({ message, ownerGoal, remainingUsd });
+  const limits = { maxRunMs: Math.max(1, Math.min(quickGame ? 300_000 : 1_200_000, remainingHostMs - 15_000)) };
   const greeting = !browserMission && resourcePlan.promptScope === 'simple';
   return runPolicy({
     maxSteps: quickGame ? 36 : greeting ? 4 : resourcePlan.promptScope === 'inspect' ? 24 : 100,
     maxToolCalls: quickGame ? 56 : greeting ? 2 : resourcePlan.promptScope === 'inspect' ? 16 : 300,
     maxCallsPerStep: 6,
-    maxRunMs: Math.max(1, Math.min(quickGame ? 300_000 : 1_200_000, remainingHostMs - 15_000)),
+    ...limits,
+    // A paid stream may keep making progress until the host/run deadline.
     modelTimeoutMs: quickGame ? 240_000 : 300_000,
+    modelStreamTimeoutMs: modelProvider === 'xai' ? limits.maxRunMs : null,
     modelIdleTimeoutMs: 75_000,
     maxModelRetries: quickGame ? 1 : 2,
     // Paid provider timeouts are ambiguous: the request may already have been billed.
@@ -471,7 +475,7 @@ export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 
     // Compact accumulated tool history earlier for bounded research; preserve the latest batch and receipts.
     maxContextChars: resourcePlan.maxContextChars,
     maxToolInputChars: 56_000,
-    maxContextImages: isConstructionExecutionRequest(message) || isConstructionExecutionRequest(ownerGoal) ? 8 : 2,
+    maxContextImages: isConstructionExecutionRequest(message) || isConstructionExecutionRequest(ownerGoal) ? 12 : 2,
     maxRunCostUsd: (isBrowserExecutionRequest(message) || isBrowserExecutionRequest(ownerGoal)) ? 2 : 0,
     remainingUsd: resourcePlan.remainingUsd,
     compactSelfModel: resourcePlan.promptScope === 'simple' || resourcePlan.promptScope === 'inspect' || isConstructionExecutionRequest(message) || isConstructionExecutionRequest(ownerGoal) || (Number.isFinite(resourcePlan.remainingUsd) && resourcePlan.remainingUsd <= 1),

@@ -147,3 +147,34 @@ test('production project_build calls the Godot composition path', async () => {
   assert.doesNotMatch(source, /publishArtifact:\s*(?:async\s*)?\(/);
   assert.doesNotMatch(source, /GODOT_PRODUCTION_TOOLCHAIN_NOT_CONFIGURED/);
 });
+
+test('referenced project GLB changes build identity and cannot overwrite source', async () => {
+  const { godotBuildInputs } = await import('../src/runner/project-binary-assets.mjs');
+  const { createHash } = await import('node:crypto');
+  const projectId = 'c'.repeat(32);
+  const path = 'public/assets/actor.glb';
+  const files = [...godotFiles, { path: 'level.tscn', content: '[ext_resource path="res://public/assets/actor.glb"]' }];
+  async function load(bytes, sources = files) {
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const size = bytes.length;
+    const asset = { scope: 'game', assetId: 'actor', path, contentType: 'model/gltf-binary', size, sha256,
+      objectKey: 'projects/' + projectId + '/assets/' + sha256 };
+    return godotBuildInputs({ listProjectAssets: async () => [asset] },
+      { get: async () => ({ size, customMetadata: { projectId, sha256 }, arrayBuffer: async () => Buffer.from(bytes) }) },
+      projectId, sources, 'game');
+  }
+  const a = await load('A'), b = await load('B');
+  assert.equal(a.assets[0].path, path);
+  assert.notEqual(godotBuildAttemptId({ binaryAssetDigest: a.digest }), godotBuildAttemptId({ binaryAssetDigest: b.digest }));
+  assert.deepEqual(await load('A', godotFiles), { assets: [], digest: null });
+  await assert.rejects(load('A', [...files, { path, content: 'source' }]), /ASSET_PATH_COLLISION/);
+});
+
+test('do not accept observed stdout from an unsuccessful probe', async () => {
+  const stdout = JSON.stringify({ schema: 'nyaninja/godot-toolchain-observation/v1', status: 'observed',
+    executable: '/usr/bin/godot', binarySha256: 'a'.repeat(64), exportTemplateSha256: 'b'.repeat(64) });
+  for (const flags of [{ exitCode: 1 }, { exitCode: 0, timedOut: true }, { exitCode: 0, logTruncated: true }]) {
+    const result = await runGodotProductionBuild({ files: godotFiles, executeProbe: async () => ({ stdout, ...flags }) });
+    assert.equal(result.reason, 'GODOT_TOOLCHAIN_OBSERVATION_INVALID');
+  }
+});

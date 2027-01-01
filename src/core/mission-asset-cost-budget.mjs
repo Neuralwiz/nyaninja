@@ -31,7 +31,7 @@ export function createMissionAssetCostBudget({ missionBudget, projectBudget } = 
       const missionReservationId = randomUUID();
       const amountMicroUsd = Math.round(amountUsd * 1_000_000);
       const mission = await missionBudget.reserve({ reservationId: missionReservationId, amountMicroUsd });
-      if (mission?.reserved !== true) throw new Error('MISSION_COST_CEILING_EXCEEDED');
+      if (mission?.reserved !== true || mission?.duplicate === true) throw new Error('MISSION_COST_CEILING_EXCEEDED');
 
       let project;
       try {
@@ -40,7 +40,7 @@ export function createMissionAssetCostBudget({ missionBudget, projectBudget } = 
         await releaseMissionReservation(missionReservationId);
         throw error;
       }
-      if (project?.reserved !== true) {
+      if (project?.reserved !== true || project?.duplicate === true) {
         await releaseMissionReservation(missionReservationId);
         throw new Error(project?.reason || 'GAME_ASSET_BUDGET_EXHAUSTED');
       }

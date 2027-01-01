@@ -6,6 +6,7 @@ import { executeCommittedMissionWithoutChat, settleContinuationLease } from './m
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
 export { chatAnswerPolicy };
 import { CHAT_BODY_LIMIT, chatModelConfigured } from './chat-http-handler.mjs';
+import { recordOwnerChatStartFailure } from './chat-start-diagnostics.mjs';
 import {
   assertRoleCredentialSeparation,
   coordinator,
@@ -43,6 +44,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 import { createXaiCredits } from '../core/xai-credits.mjs';
+import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import { projectAccessCookieHeader } from './project-access.mjs';
 import { handleOwnerWorkspaceRequest, resolveWorkspaceProjectKey } from './owner-workspace-http.mjs';
@@ -72,13 +74,24 @@ import {
   executionAgentForProject,
   executionNamespaceFor,
   readCompleteWorkspaceText,
+  isArtifactCapabilityToken,
+  serveOwnerPreviewAsset,
+  consumeRuntimeLaunchRequest,
+  issueArtifactLaunch,
+  issuePreviewLaunch,
   serveBuildArtifact,
-  serveProjectPreview,
   serveProjectPreviewFile
 } from './project-preview-http.mjs';
 import {
+  artifactHostRole,
+  artifactPublicOrigin,
+  nonCanonicalArtifactPath,
+  rejectNonCanonicalArtifactRequest
+} from './artifact-access.mjs';
+import {
   handleProjectBotRoutes,
   handleProjectFinanceRoutes,
+  handleProjectContinuityRoutes,
   handleProjectMemoryRoutes,
   handleProjectWorkspaceReadRoutes
 } from './owner-project-http.mjs';
@@ -128,7 +141,23 @@ function livePauseReason(snapshot) {
   if (snapshot.status) return 'LIVE_RUN_ENDED';
   return snapshot.recorded === true ? 'LIVE_RUN_PAUSED' : 'LIVE_RUN_NOT_FOUND';
 }
+function cloneChatRequest(request) {
+  try { return typeof request?.clone === 'function' ? request.clone() : request; }
+  catch { return request; }
+}
 async function routeChat(request, env) {
+  const diagnosticRequest = cloneChatRequest(request);
+  try {
+    const chat = await dispatchChat(request, env);
+    if (!chat.ok) await recordOwnerChatStartFailure(diagnosticRequest, env, chat);
+    return chat;
+  } catch (error) {
+    const chat = errorResponse(error);
+    await recordOwnerChatStartFailure(diagnosticRequest, env, chat, error);
+    return chat;
+  }
+}
+async function dispatchChat(request, env) {
   if (request.method !== 'POST' || typeof env.CHAT_RUN_HOST?.getByName !== 'function') return handleXaiChat(request, env);
   const origin = request.headers.get('origin');
   if (origin && origin !== new URL(request.url).origin) return handleXaiChat(request, env);
@@ -448,9 +477,46 @@ async function handleGitHubOAuthCallback(request, env) {
 }
 export async function handleRepairControlRequest(request, env) {
   try {
+    if (rejectNonCanonicalArtifactRequest(request)) return response(404, { ok: false, error: 'NOT_FOUND' });
     const url = new URL(request.url);
     const foreignHost = nonCanonicalWorkerHostResponse(request);
     if (foreignHost) return foreignHost;
+    const hostRole = artifactHostRole(request, env);
+    if (hostRole === 'unconfigured' && /\/(?:artifacts|preview-file|preview-launch|artifact-launch)(?:\/|$)/.test(url.pathname)) {
+      return response(503, { ok: false, error: 'ARTIFACT_ORIGIN_REQUIRED' });
+    }
+    if (hostRole === 'artifact') {
+      if (nonCanonicalArtifactPath(url.pathname)) return response(404, { ok: false, error: 'NOT_FOUND' });
+      const artifactParts = url.pathname.split('/').filter(Boolean);
+      let projectId = null;
+      try {
+        if (artifactParts[0] === 'v1' && artifactParts[1] === 'projects' && artifactParts[2]) {
+          projectId = projectFromPath(artifactParts[2]);
+        }
+      } catch { projectId = null; }
+      if (!projectId) return response(404, { ok: false, error: 'NOT_FOUND' });
+      if (artifactParts[3] === 'artifact-launch' && request.method === 'POST') {
+        return await consumeRuntimeLaunchRequest(projectId, request, env, 'artifact');
+      }
+      if (artifactParts[3] === 'preview-launch' && request.method === 'POST') {
+        return await consumeRuntimeLaunchRequest(projectId, request, env, 'preview');
+      }
+      if (artifactParts[3] === 'artifact-launch' || artifactParts[3] === 'preview-launch') {
+        return response(405, { ok: false, error: 'RUNTIME_LAUNCH_POST_REQUIRED' });
+      }
+      if (artifactParts[3] === 'artifacts' && request.method === 'GET' && artifactParts.length >= 6) {
+        if (isArtifactCapabilityToken(artifactParts[5])) return response(404, { ok: false, error: 'NOT_FOUND' });
+        let artifactPath;
+        try { artifactPath = artifactParts.slice(5).map(part => decodeURIComponent(part)).join('/'); }
+        catch { return response(404, { ok: false, error: 'BUILD_ARTIFACT_NOT_FOUND' }); }
+        return await serveBuildArtifact(projectId, artifactParts[4], artifactPath, env, request);
+      }
+      if (artifactParts[3] === 'preview-file' && ['GET', 'OPTIONS'].includes(request.method) && artifactParts.length >= 5) {
+        if (/^[A-Za-z0-9_-]{43}$/.test(artifactParts[4] ?? '')) return response(404, { ok: false, error: 'NOT_FOUND' });
+        return await serveProjectPreviewFile(projectId, artifactParts.slice(4).join('/'), request, env);
+      }
+      return response(404, { ok: false, error: 'NOT_FOUND' });
+    }
     if (url.pathname === '/api/connections/github/callback' && request.method === 'GET') {
       return await handleGitHubOAuthCallback(request, env);
     }
@@ -474,6 +540,11 @@ export async function handleRepairControlRequest(request, env) {
     if (workspaceResponse) return workspaceResponse;
     const parts = url.pathname.split('/').filter(Boolean);
     if (parts[0] !== 'v1' || parts[1] !== 'projects' || !parts[2]) {
+      return response(404, { ok: false, error: 'NOT_FOUND' });
+    }
+    if ((parts[3] === 'artifacts' || parts[3] === 'preview' || parts[3] === 'preview-file' ||
+        parts[3] === 'artifact-launch' || parts[3] === 'preview-launch') &&
+        nonCanonicalArtifactPath(url.pathname)) {
       return response(404, { ok: false, error: 'NOT_FOUND' });
     }
     const projectId = projectFromPath(parts[2]);
@@ -614,6 +685,31 @@ export async function handleRepairControlRequest(request, env) {
     if (parts[3] === 'workspace' && request.method === 'GET') {
       return await handleProjectWorkspaceReadRoutes(request, env, url, parts, projectId);
     }
+    if (parts.length === 5 && parts[3] === 'assets' && request.method === 'DELETE') {
+      const origin = request.headers.get('origin');
+      if (origin && origin !== url.origin) return response(403, { ok: false, error: 'PROJECT_ASSET_ORIGIN_REJECTED' });
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      const assetId = parts[4];
+      try {
+        const body = await readJson(request, 1024);
+        if (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(assetId) ||
+            !/^[a-f0-9]{64}$/.test(body?.expectedSha256 ?? '')) {
+          return response(400, { ok: false, error: 'PROJECT_ASSET_DELETE_IDENTITY_INVALID' });
+        }
+        const tool = createProjectAssetDeleteTool({ coordinator: access.project, projectId });
+        const result = await tool.execute({ assetId, expectedSha256: body.expectedSha256 });
+        if (result.status === 'not_found') return response(404, { ok: false, error: result.reason });
+        if (result.status === 'blocked') return response(409, { ok: false, error: result.reason });
+        if (result.status !== 'deleted' || result.deleted !== true) return response(503, { ok: false, error: 'PROJECT_ASSET_DELETE_UNCONFIRMED' });
+        return response(200, { ok: true, asset: result });
+      } catch (error) {
+        if (['PROJECT_ASSET_CONCURRENT_MODIFICATION', 'PROJECT_ASSET_WORKSPACE_CHANGED'].includes(error?.message)) {
+          return response(409, { ok: false, error: error.message });
+        }
+        return errorResponse(error);
+      }
+    }
     if (parts.length === 4 && parts[3] === 'assets' && request.method === 'GET') {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
@@ -633,7 +729,7 @@ export async function handleRepairControlRequest(request, env) {
           }
         }
         const previewBase = previewCapability
-          ? '/v1/projects/' + encodeURIComponent(projectId) + '/preview-file/' + previewCapability.token + '/'
+          ? '/v1/projects/' + encodeURIComponent(projectId) + '/preview-file/'
           : null;
         const assets = (Array.isArray(listed) ? listed : []).map(asset => {
           const image = typeof asset?.contentType === 'string' && asset.contentType.startsWith('image/');
@@ -800,14 +896,23 @@ export async function handleRepairControlRequest(request, env) {
         sandbox: result
       });
     }
-    if (parts.length >= 7 && parts[3] === 'artifacts' && request.method === 'GET') {
-      let artifactPath;
-      try { artifactPath = parts.slice(6).map(part => decodeURIComponent(part)).join('/'); }
-      catch { return response(404, { ok: false, error: 'BUILD_ARTIFACT_NOT_FOUND' }); }
-      return await serveBuildArtifact(projectId, parts[4], parts[5], artifactPath, env, request);
+    if (parts[3] === 'artifacts' && parts[5] === 'launch' && request.method === 'POST' && parts.length === 6) {
+      return await issueArtifactLaunch(projectId, parts[4], request, env);
     }
-    if (parts.length === 4 && parts[3] === 'preview' && request.method === 'GET') return await serveProjectPreview(projectId, request, env);
-    if (parts.length >= 6 && parts[3] === 'preview-file' && ['GET', 'OPTIONS'].includes(request.method)) return await serveProjectPreviewFile(projectId, parts.slice(4).join('/'), request, env);
+    if (parts[3] === 'artifacts' && request.method === 'GET') {
+      return response(404, { ok: false, error: 'NOT_FOUND' });
+    }
+    if (parts[3] === 'preview-launch' && request.method === 'POST') return await issuePreviewLaunch(projectId, request, env);
+    if (parts.length === 4 && parts[3] === 'preview' && request.method === 'GET') return await issuePreviewLaunch(projectId, request, env);
+    if (parts[3] === 'preview-file' && ['GET', 'OPTIONS'].includes(request.method) && parts.length >= 5) {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      const filePath = parts.slice(4).map(part => decodeURIComponent(part)).join('/');
+      if (!filePath.startsWith('public/assets/') && !filePath.startsWith('assets/')) {
+        return response(404, { ok: false, error: 'NOT_FOUND' });
+      }
+      return await serveOwnerPreviewAsset(projectId, filePath, request, env, access.project);
+    }
 
     if (parts.length >= 6 && parts.length <= 7 && parts[3] === 'asset-packs' && request.method === 'GET') {
       const access = await authorizeProjectPreview(request, projectId, env);
@@ -904,25 +1009,29 @@ export async function handleRepairControlRequest(request, env) {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
       // Saved games (pinned build artifacts) with fresh, short-lived launch links and thumbnails.
-      let saved = [];
+      let saved = [], savedInventoryComplete = false;
       const agent = executionAgentForProject(env, projectId, access.projectKey);
       if (agent && typeof agent.listSavedGames === 'function') {
         try {
           const executionNamespaceId = executionNamespaceFor(projectId, access.projectKey);
-          const list = (await agent.listSavedGames()).slice(0, 60);
-          saved = (await Promise.all(list.map(async game => {
-            if (!game.entrypoint) return null;
-            const capability = await agent.createBuildArtifactPreviewCapability({ projectId, executionNamespaceId, artifactDigest: game.artifactDigest }).catch(() => null);
-            if (!capability?.token) return null;
+          const list = await agent.listSavedGames();
+          if (!Array.isArray(list)) throw new Error('SAVED_GAME_INVENTORY_INVALID');
+          const artifactOrigin = artifactPublicOrigin(env);
+          saved = await Promise.all(list.slice(0, 60).map(async game => {
+            const capability = game.entrypoint
+              ? await agent.createBuildArtifactPreviewCapability({ projectId, executionNamespaceId, artifactDigest: game.artifactDigest }).catch(() => null)
+              : null;
+            const launchable = Boolean(capability?.token && artifactOrigin && game.entrypoint);
             const base = '/v1/projects/' + encodeURIComponent(projectId);
             return {
               gameId: game.artifactDigest, title: game.title, kind: game.kind, verdict: game.verdict, proven: game.proven, total: game.total, rtp: game.rtp,
-              revision: game.workspaceRevision, savedAt: game.savedAt, fileCount: game.fileCount, launchable: true, saved: true,
-              artifactUrl: base + '/artifacts/' + game.artifactDigest + '/' + capability.token + '/' + game.entrypoint,
+              revision: game.workspaceRevision, savedAt: game.savedAt, fileCount: game.fileCount, launchable, saved: true,
+              artifactUrl: launchable ? artifactOrigin + base + '/artifacts/' + game.artifactDigest + '/' + game.entrypoint : null,
               thumbnailUrl: game.thumbnail ? base + '/games/' + game.artifactDigest + '/thumbnail' : null
             };
-          }))).filter(Boolean);
-        } catch { saved = []; }
+          }));
+          savedInventoryComplete = list.length <= 60;
+        } catch { savedInventoryComplete = false; }
       }
       try {
         const snapshot = await access.project.getWorkspaceSnapshot();
@@ -930,11 +1039,11 @@ export async function handleRepairControlRequest(request, env) {
           ? snapshot.files.find(file => file?.path === 'index.html' && file.deleted !== true)
           : null;
         if (!entry) return response(200, {
-          ok: true, games: saved, workspaceRevision: snapshot?.revision ?? 0
+          ok: true, savedInventoryComplete, games: saved, workspaceRevision: snapshot?.revision ?? 0
         });
         const html = await readCompleteWorkspaceText(access.project, 'index.html');
         if (typeof html !== 'string') return response(200, {
-          ok: true, games: saved, workspaceRevision: snapshot?.revision ?? 0
+          ok: true, savedInventoryComplete, games: saved, workspaceRevision: snapshot?.revision ?? 0
         });
         const titleMatch = /<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/i.exec(html);
         const title = titleMatch
@@ -942,6 +1051,7 @@ export async function handleRepairControlRequest(request, env) {
           : '';
         return response(200, {
           ok: true,
+          savedInventoryComplete,
           workspaceRevision: snapshot.revision,
           games: [...saved, {
             gameId: 'current-workspace',
@@ -954,10 +1064,18 @@ export async function handleRepairControlRequest(request, env) {
           }]
         });
       } catch {
-        return saved.length ? response(200, { ok: true, games: saved }) : response(503, { ok: false, error: 'GAME_LIBRARY_UNAVAILABLE' });
+        return saved.length ? response(200, { ok: true, savedInventoryComplete, games: saved }) : response(503, { ok: false, error: 'GAME_LIBRARY_UNAVAILABLE' });
       }
     }
 
+    if (parts.length === 4 && parts[3] === 'chat-start-diagnostics' && request.method === 'GET') {
+      if (request.headers.get('x-nyaninja-agent-grant')) return response(403, { ok: false, error: 'DELEGATED_AGENT_OWNER_ACTION_DENIED' });
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      const diagnostics = typeof access.project.listChatStartDiagnostics === 'function'
+        ? await access.project.listChatStartDiagnostics() : [];
+      return response(200, { ok: true, diagnostics: Array.isArray(diagnostics) ? diagnostics.slice(-50) : [] });
+    }
     if (parts.length === 4 && parts[3] === 'missions' && request.method === 'GET') {
       const access = await authorizeProjectOrGrant(request, projectId, env, 'mission.read');
       if (access.response) return access.response;
@@ -1231,6 +1349,9 @@ export async function handleRepairControlRequest(request, env) {
     }
     if (parts[3] === 'memory' && (parts.length === 4 || parts.length === 5 || (parts.length === 6 && parts[5] === 'pin'))) {
       return await handleProjectMemoryRoutes(request, env, url, parts, projectId);
+    }
+    if (parts[3] === 'continuity' && parts.length === 4) {
+      return await handleProjectContinuityRoutes(request, env, url, parts, projectId);
     }
     // The owner deletes one conversation for real (see RepairCoordinator.eraseMission for what that covers).
     if (parts.length === 5 && parts[3] === 'missions' && request.method === 'DELETE') {
@@ -1919,6 +2040,12 @@ export async function handleRepairControlRequest(request, env) {
       if (!mission) return response(404, { ok: false, error: 'MISSION_NOT_FOUND' });
       if (!mission.compiledPlan || !/^[a-f0-9]{64}$/.test(mission.planDigest || '') ||
           mission.compiledPlan.planDigest !== mission.planDigest) {
+        if (ownerProgressView) {
+          return response(200, {
+            ok: true, projectId, missionId, missionState: mission.state ?? 'unknown',
+            progress: { status: 'plan_not_committed', reason: 'MISSION_PLAN_NOT_COMMITTED', requirements: [], summary: { verified: 0, total: 0 } }
+          });
+        }
         return response(409, { ok: false, error: 'MISSION_PLAN_NOT_COMMITTED' });
       }
       const taskStates = await project.getMissionTaskStates({
@@ -2077,6 +2204,29 @@ export async function handleRepairControlRequest(request, env) {
     }
 
     if (parts.length === 5 && parts[3] === 'missions' && request.method === 'GET') {
+      // Studio receives a project-scoped status projection only. The operator
+      // endpoint below retains its independent credentials and recovery details.
+      if (!request.headers.has('authorization') && /^[a-f0-9]{32}$/.test(projectId)) {
+        const access = await authorizeProjectOrGrant(request, projectId, env, 'mission.read');
+        if (access.response) return access.response;
+        let missionId;
+        try { missionId = decodeURIComponent(parts[4]); }
+        catch { return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' }); }
+        if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) {
+          return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' });
+        }
+        try {
+          const mission = await access.project.getMission({ projectId, missionId });
+          if (!mission || mission.projectId !== projectId || mission.missionId !== missionId) {
+            return response(404, { ok: false, error: 'MISSION_NOT_FOUND' });
+          }
+          return response(200, { ok: true, mission: {
+            projectId, missionId,
+            state: typeof mission.state === 'string' ? mission.state.slice(0, 64) : 'unknown',
+            updatedAt: typeof mission.updatedAt === 'string' ? mission.updatedAt.slice(0, 64) : null
+          } });
+        } catch { return response(503, { ok: false, error: 'MISSION_STATUS_UNAVAILABLE' }); }
+      }
       assertRoleCredentialSeparation(env);
       requireSingleCredential(request, env.OPERATOR_API_TOKEN);
       const missionId = projectFromPath(parts[4]);

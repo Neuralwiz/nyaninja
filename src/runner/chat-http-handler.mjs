@@ -73,7 +73,18 @@ export function composeChatDeliveryAnswer(result, { requestUrl = null, projectId
     if (Number.isSafeInteger(remaining) && remaining >= 0 && Number.isSafeInteger(requested) && requested >= 0) {
       answer += '\nÅterstående tillgänglig budget: ' + (remaining / 1e6).toFixed(4) + ' USD. Nästa reservation: ' + (requested / 1e6).toFixed(4) + ' USD.';
     }
-    answer += '\n\nFortsätt samma uppdrag om du vill återuppta arbetet. En reservation är inte samma sak som redan förbrukad kostnad.';
+    if (Number.isSafeInteger(remaining) && remaining >= 0 && Number.isSafeInteger(requested) && requested > remaining) {
+      const gap = requested - remaining;
+      answer += '\nDet saknades ' + (gap / 1e6).toFixed(gap < 100 ? 6 : 4) + ' USD för just den reservationen.';
+      answer += '\n\nSamma steg kan pausas igen om underlaget och budgeten är oförändrade. Fortsätt i samma uppdrag med ett mindre delmål eller när det finns mer utrymme i budgeten.';
+    } else {
+      answer += '\n\nFortsätt samma uppdrag om du vill återuppta arbetet.';
+    }
+    answer += ' En reservation är inte samma sak som redan förbrukad kostnad.';
+  } else if (result?.reason === 'SOURCE_NOT_READ') {
+    answer = typeof result.answer === 'string' && result.answer.trim()
+      ? result.answer
+      : 'Källan lästes inte. Resultatet är ofullständigt och räknas inte som klart.';
   } else if (result?.reason === 'MODEL_TIMEOUT' && result.checkpointSaved === true) {
     answer = 'Modellen hann inte svara inom tidsgränsen. Jag har sparat uppdragsplanen och arbetsläget. Skriv fortsätt i samma uppdrag för att återuppta arbetet. Inga obekräftade åtgärder rapporteras som utförda.';
   } else if (result?.reason === 'RUN_TIME_BUDGET') {
@@ -194,6 +205,9 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
   if (body.maxMissionCostUsd != null && (!Number.isFinite(body.maxMissionCostUsd) || body.maxMissionCostUsd < 0.01 || body.maxMissionCostUsd > 1000)) {
     return response(400, { ok: false, error: 'CHAT_MISSION_COST_CAP_INVALID' });
   }
+  if (body.authorizeMissionCostUsd != null && (!Number.isFinite(body.authorizeMissionCostUsd) || body.authorizeMissionCostUsd < 0.01 || body.authorizeMissionCostUsd > 5)) {
+    return response(400, { ok: false, error: 'CHAT_MISSION_COST_AUTHORIZE_INVALID' });
+  }
   if (typeof body.message !== 'string' || body.message.length > 4000 || (!body.message.trim() && (!Array.isArray(body.images) || body.images.length === 0))) {
     return response(400, { ok: false, error: 'CHAT_MESSAGE_INVALID' });
   }
@@ -224,6 +238,54 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
       if (!Number.isSafeInteger(capped?.budgetMicroUsd) || capped.budgetMicroUsd > capMicroUsd) throw new Error('CHAT_MISSION_COST_CAP_UNENFORCED');
     } catch {
       return response(503, { ok: false, error: 'CHAT_MISSION_COST_CAP_UNAVAILABLE' });
+    }
+  }
+  if (body.authorizeMissionCostUsd != null) {
+    // Raising a new Mission ceiling is durable and owner-only. Continuation, grants and workers cannot do it.
+    if (agentGrant || grantToken || missionContinuation != null || body.ownerContinuation != null || !executionKey) {
+      return response(403, { ok: false, error: 'CHAT_MISSION_COST_AUTHORIZE_OWNER_REQUIRED' });
+    }
+    const authorizedMicroUsd = Math.round(body.authorizeMissionCostUsd * 1_000_000);
+    if (!Number.isSafeInteger(authorizedMicroUsd) || authorizedMicroUsd < 10_000 || authorizedMicroUsd > 5_000_000) {
+      return response(400, { ok: false, error: 'CHAT_MISSION_COST_AUTHORIZE_INVALID' });
+    }
+    try {
+      const authorized = await coordinator(env, body.projectId).authorizeMissionModelCostBudget({
+        missionId: body.missionId, projectId: body.projectId, authorizedMicroUsd, actor: 'owner'
+      });
+      if (authorized?.authorized !== true) {
+        const reason = typeof authorized?.reason === 'string' ? authorized.reason : 'CHAT_MISSION_COST_AUTHORIZE_UNAVAILABLE';
+        const conflict = [
+          'MISSION_COST_AUTHORIZE_AFTER_SPEND', 'MISSION_COST_AUTHORIZE_CAPPED',
+          'MISSION_COST_AUTHORIZE_LOCKED', 'MISSION_COST_AUTHORIZE_PROJECT_MISMATCH',
+          'MISSION_COST_AUTHORIZE_BELOW_CURRENT', 'MISSION_COST_AUTHORIZE_MAX_EXCEEDED'
+        ].includes(reason);
+        return response(conflict ? 409 : 503, { ok: false, error: reason });
+      }
+      let budget = authorized.budget;
+      if (budget?.authorizedBudgetMicroUsd !== authorizedMicroUsd ||
+          !Number.isSafeInteger(budget?.budgetMicroUsd) ||
+          budget.budgetMicroUsd > authorizedMicroUsd) {
+        budget = await coordinator(env, body.projectId).getMissionModelCostBudget({ missionId: body.missionId });
+      }
+      if (budget?.authorizedBudgetMicroUsd !== authorizedMicroUsd ||
+          !Number.isSafeInteger(budget?.budgetMicroUsd) ||
+          budget.budgetMicroUsd > authorizedMicroUsd) {
+        throw new Error('CHAT_MISSION_COST_AUTHORIZE_UNENFORCED');
+      }
+    } catch (error) {
+      const message = String(error?.message ?? '');
+      if (message === 'MISSION_COST_AUTHORIZE_INVALID' || message === 'MISSION_COST_MISSION_ID_INVALID') {
+        return response(400, { ok: false, error: 'CHAT_MISSION_COST_AUTHORIZE_INVALID' });
+      }
+      if ([
+        'MISSION_COST_AUTHORIZE_AFTER_SPEND', 'MISSION_COST_AUTHORIZE_CAPPED',
+        'MISSION_COST_AUTHORIZE_LOCKED', 'MISSION_COST_AUTHORIZE_PROJECT_MISMATCH',
+        'MISSION_COST_AUTHORIZE_BELOW_CURRENT', 'MISSION_COST_AUTHORIZE_MAX_EXCEEDED'
+      ].includes(message)) {
+        return response(409, { ok: false, error: message });
+      }
+      return response(503, { ok: false, error: 'CHAT_MISSION_COST_AUTHORIZE_UNAVAILABLE' });
     }
   }
   chatRate.set(ip, prior && now - prior.startedAt < 60_000
@@ -393,6 +455,7 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
                 : ['blocked', 'awaiting_approval', 'awaiting_input'].includes(event.status) ? 'warning' : 'working';
               send('status', { phase: 'mission_run_completed', tone, label: event.status === 'failed' ? 'Körningen misslyckades · det som gjordes finns kvar'
                 : event.status === 'cancelled' ? 'Körningen avbröts · det som gjordes finns kvar'
+                : event.status === 'blocked' ? 'Körningen stoppades · det som gjordes finns kvar'
                 : 'Körningen är sparad' });
             }
             else if (event.type === 'repair.model_completed') send('status', {
@@ -721,7 +784,7 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
         }
         send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, engineeringMetrics: result.engineeringMetrics ?? null, coworkerEvaluation: result.coworkerEvaluation ?? null, workUnderstanding: result.workUnderstanding ?? null, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], ownerApprovals: Array.isArray(result.ownerApprovals) ? result.ownerApprovals.slice(0, 12) : [], ownerDecisions: Array.isArray(result.ownerDecisions) ? result.ownerDecisions.slice(0, 4) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status,
           ...(typeof item.output?.status === 'string' ? { outputStatus: item.output.status.slice(0, 40) } : {}),
-          ...(typeof item.output?.chatAsset?.sha256 === 'string' ? { assetSha256: item.output.chatAsset.sha256 } : {}) })), receiptCount: Array.isArray(result.receipts) ? result.receipts.length : 0, chatAsset: result.chatAsset ?? null, runCostUsd: accruedRunCostUsd(result), missionBudget: result.missionBudget && typeof result.missionBudget === 'object' ? { budgetMicroUsd: result.missionBudget.budgetMicroUsd ?? null, spentMicroUsd: result.missionBudget.spentMicroUsd ?? null, reservedMicroUsd: result.missionBudget.reservedMicroUsd ?? null, remainingMicroUsd: result.missionBudget.remainingMicroUsd ?? null, uncertainSpentMicroUsd: result.missionBudget.uncertainSpentMicroUsd ?? null } : null, progress: result.progress && typeof result.progress === 'object' ? { modelCalls: result.progress.modelCalls ?? null, costUsd: result.progress.costUsd ?? null, openPlanSteps: result.progress.openPlanSteps ?? null, successfulTools: result.progress.successfulTools ?? null } : null, executionCompleted: outcome.executionCompleted, outcomeVerification: outcome.outcomeVerification, deliveryStatus: typeof result.deliveryStatus === 'string' ? result.deliveryStatus : null, resultDigest: outcome.resultDigest, recoveryNeeded: outcome.recoveryNeeded, planDigest: outcome.scope?.planDigest ?? null, independentReceiptId: outcome.independentReceiptId ?? null, chainIntegrity: outcome.chainIntegrity ?? null, durationMs: Number.isFinite(result.durationMs) ? result.durationMs : null, remainingLimitations: Array.isArray(result.remainingLimitations) ? result.remainingLimitations.slice(0, 8) : [] });
+          ...(typeof item.output?.chatAsset?.sha256 === 'string' ? { assetSha256: item.output.chatAsset.sha256 } : {}) })), receiptCount: Array.isArray(result.receipts) ? result.receipts.length : 0, chatAsset: result.chatAsset ?? null, runCostUsd: accruedRunCostUsd(result), missionBudget: result.missionBudget && typeof result.missionBudget === 'object' ? { budgetMicroUsd: result.missionBudget.budgetMicroUsd ?? null, authorizedBudgetMicroUsd: result.missionBudget.authorizedBudgetMicroUsd ?? null, spentMicroUsd: result.missionBudget.spentMicroUsd ?? null, reservedMicroUsd: result.missionBudget.reservedMicroUsd ?? null, remainingMicroUsd: result.missionBudget.remainingMicroUsd ?? null, uncertainSpentMicroUsd: result.missionBudget.uncertainSpentMicroUsd ?? null } : null, progress: result.progress && typeof result.progress === 'object' ? { modelCalls: result.progress.modelCalls ?? null, costUsd: result.progress.costUsd ?? null, openPlanSteps: result.progress.openPlanSteps ?? null, successfulTools: result.progress.successfulTools ?? null } : null, executionCompleted: outcome.executionCompleted, outcomeVerification: outcome.outcomeVerification, deliveryStatus: typeof result.deliveryStatus === 'string' ? result.deliveryStatus : null, resultDigest: outcome.resultDigest, recoveryNeeded: outcome.recoveryNeeded, planDigest: outcome.scope?.planDigest ?? null, independentReceiptId: outcome.independentReceiptId ?? null, chainIntegrity: outcome.chainIntegrity ?? null, durationMs: Number.isFinite(result.durationMs) ? result.durationMs : null, remainingLimitations: Array.isArray(result.remainingLimitations) ? result.remainingLimitations.slice(0, 8) : [] });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);

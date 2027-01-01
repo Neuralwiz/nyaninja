@@ -70,7 +70,7 @@ export function createDurableObjectGameAssetBudgetStore({
         const existing = record.reservations[reservationId];
         if (existing) {
           if (expired) storage.kv.put(KEY, record);
-          result = { reserved: existing.status === 'reserved', duplicate: true, reason: null, budget: {
+          result = { reserved: false, duplicate: true, reason: existing.status === 'reserved' ? 'GAME_ASSET_BUDGET_RESERVATION_DUPLICATE' : 'GAME_ASSET_BUDGET_RESERVATION_ALREADY_SETTLED', budget: {
             budgetUsd: record.budgetUsd, spentUsd: record.spentUsd, reservedUsd: record.reservedUsd,
             remainingUsd: Math.max(0, record.budgetUsd - record.spentUsd - record.reservedUsd)
           }};

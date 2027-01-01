@@ -55,7 +55,7 @@ export function parsePrepaidBalance(payload) {
 export function parsePendingPrepaidUsed(payload) {
   const used = cents(payload?.coreInvoice?.prepaidCreditsUsed?.val ?? payload?.prepaidCreditsUsed?.val);
   if (used === null) return null;
-  return Math.max(0, used) / 100;
+  return used >= 0 ? used / 100 : null;
 }
 
 /** Sum of every bucket of a usage time series (values requested as `usd`). */
@@ -63,7 +63,17 @@ export function parseUsageSum(payload) {
   const series = payload?.timeSeries ?? payload?.analyticsResponse?.timeSeries;
   if (!Array.isArray(series)) return null;
   let sum = 0;
-  for (const entry of series) for (const point of entry?.dataPoints ?? []) for (const value of point?.values ?? []) sum += count(Number(value));
+  for (const entry of series) {
+    if (!Array.isArray(entry?.dataPoints)) return null;
+    for (const point of entry.dataPoints) {
+      if (!Array.isArray(point?.values)) return null;
+      for (const value of point.values) {
+        const parsed = cents(value);
+        if (parsed === null || parsed < 0) return null;
+        sum += parsed;
+      }
+    }
+  }
   return { usd: roundUsd(sum), incomplete: (payload?.limitReached ?? payload?.analyticsResponse?.limitReached) === true };
 }
 
@@ -128,12 +138,13 @@ export function createXaiCredits({ managementKey, teamId, fetchImpl = globalThis
     const pendingUsd = parsePendingPrepaidUsed(preview.json);
     if (!parsedBalance && !parsedUsage) return { connected: false, reason: 'UNAVAILABLE' };
     const remainingUsd = parsedBalance ? parsedBalance.remainingUsd : null;
-    const availableUsd = remainingUsd != null && pendingUsd != null ? Math.max(0, remainingUsd - pendingUsd) : remainingUsd;
+    const availableUsd = remainingUsd != null && pendingUsd != null ? roundUsd(Math.max(0, remainingUsd - pendingUsd)) : null;
     return {
       connected: true,
       remainingUsd,
       pendingUsd,
       availableUsd,
+      availability: availableUsd === null ? "unknown" : "estimated",
       overdrawn: parsedBalance?.overdrawn === true,
       spentTodayUsd: parsedUsage ? parsedUsage.usd : null,
       spentTodayIncomplete: parsedUsage?.incomplete === true,

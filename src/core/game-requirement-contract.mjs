@@ -1,3 +1,4 @@
+import { requestsPlayableEncounter } from './project-creation-intent.mjs';
 import { createHash } from 'node:crypto';
 
 const ID = /^[a-z][a-z0-9._-]{1,63}$/;
@@ -113,6 +114,7 @@ export function isStandaloneImageRequest(value) {
 export function isGameWorkIntent(value) {
   if (typeof value !== 'string') return false;
   if (isStandaloneImageRequest(value)) return false;
+  if (requestsPlayableEncounter(value)) return true;
   // A product/website request mentioning a game studio is still product work.
   // Only an explicit playable/gameplay surface overrides the product-domain signal.
   const productIntent = /\b(?:website|web\s*app|webapp|landing\s*page|dashboard|hemsida|webbsida|webbplats|webbapp|landningssida)\b/i.test(value);

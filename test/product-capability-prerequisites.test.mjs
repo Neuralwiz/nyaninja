@@ -217,3 +217,102 @@ test('the Operator loop refuses render evidence before published raster inputs e
   assert.equal(evidenceCalls, 0);
   assert.ok(result.receipts.some(row => row.kind === 'tool' && row.name === 'chat_asset_render_evidence' && row.status === 'blocked' && row.output?.reason === 'CAPABILITY_PREREQUISITE_MISSING'));
 });
+
+test('empty or omitted availability never advertises a recovery producer', () => {
+  const request = {
+    toolName: 'chat_asset_render_evidence',
+    receipts: [candidate, inspect]
+  };
+  for (const availability of [{}, { availableTools: [] }, { availableTools: ['chat_asset_render_evidence'] }]) {
+    const resolution = resolveCapabilityPrerequisites({ ...request, ...availability });
+    assert.equal(resolution.status, 'blocked');
+    assert.deepEqual(resolution.availableProducers, []);
+    assert.equal(resolution.nextProducer, null);
+    assert.equal(resolution.executionAuthorized, false);
+  }
+  const available = resolveCapabilityPrerequisites({
+    ...request, availableTools: ['chat_asset_render_preview']
+  });
+  assert.equal(available.nextProducer, 'chat_asset_render_preview');
+});
+
+test('interrupted evidence execution does not recommend a new producer before reconciliation', () => {
+  const resolution = resolveCapabilityPrerequisites({
+    toolName: 'chat_asset_render_evidence',
+    receipts: [candidate, inspect, {
+      kind: 'tool', name: 'chat_asset_render_evidence', status: 'unknown'
+    }],
+    availableTools: tools
+  });
+  assert.equal(resolution.classification, 'interrupted_execution');
+  assert.equal(resolution.status, 'blocked');
+  assert.ok(resolution.availableProducers.includes('chat_asset_render_preview'));
+  assert.equal(resolution.nextProducer, null);
+  assert.equal(resolution.executionAuthorized, false);
+});
+
+test('product hints respect interrupted recovery and do not fall back to blocked producers', () => {
+  const rows = [candidate, inspect, {
+    kind: 'tool', name: 'chat_asset_render_evidence', status: 'unknown'
+  }];
+  assert.deepEqual(productPrerequisiteToolHints(rows, tools), []);
+  assert.deepEqual(productPrerequisiteToolHints([candidate, inspect], tools), ['chat_asset_render_preview']);
+  assert.deepEqual(productPrerequisiteToolHints([candidate, inspect], ['chat_asset_import_render']), []);
+});
+
+test('Operator can invoke the manifest verifier without an export receipt but not without a hash', async () => {
+  for (const validHash of [true, false]) {
+    let calls = 0, turn = 0;
+    const registry = new ToolRegistry().register({
+      name: 'chat_asset_import_engine_manifest', description: 'verify and import manifest', risk: 'write',
+      inputSchema: { type: 'object', properties: { manifestPath: { type: 'string' }, manifestSha256: { type: 'string' } }, required: ['manifestPath', 'manifestSha256'] },
+      execute: async () => { calls++; return candidate.output; }
+    });
+    const result = await runAgent({
+      runId: 'manifest-recovery-' + validHash, goal: 'Import existing model', registry,
+      authorizeTool: async () => ({ allowed: true }),
+      answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+      policy: runPolicy({ maxSteps: 3, maxToolCalls: 4 }),
+      model: { complete: async () => ++turn === 1
+        ? { kind: 'tool_calls', calls: [{ id: 'import-1', name: 'chat_asset_import_engine_manifest', arguments: { manifestPath: 'export.json', manifestSha256: validHash ? 'a'.repeat(64) : 'invalid' } }] }
+        : { kind: 'final', text: 'Import attempt completed.' } }
+    });
+    assert.equal(calls, validHash ? 1 : 0);
+    if (!validHash) assert.ok(result.receipts.some(row => row.name === 'chat_asset_import_engine_manifest' && row.status === 'blocked'));
+  }
+});
+
+test('Operator explains interrupted execution without recommending blind retries', async () => {
+  let turn = 0, calls = 0, feedback = '';
+  const registry = new ToolRegistry().register({
+    name: 'chat_asset_render_evidence', description: 'verify views', risk: 'read',
+    execute: async () => { calls++; return {}; }
+  });
+  await runAgent({
+    runId: 'interrupted-recovery-feedback', goal: 'Verify model', registry,
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    priorMissionReceipts: [candidate, inspect, { kind: 'tool', name: 'chat_asset_render_evidence', status: 'unknown' }],
+    policy: runPolicy({ maxSteps: 3, maxToolCalls: 4 }),
+    model: { complete: async request => {
+      if (++turn === 1) return { kind: 'tool_calls', calls: [{ id: 'verify-1', name: 'chat_asset_render_evidence', arguments: {} }] };
+      feedback = JSON.stringify(request);
+      return { kind: 'final', text: 'Reconciliation required.' };
+    } }
+  });
+  assert.equal(calls, 0);
+  assert.match(feedback, /Reconcile its persisted effects and exact artifact identity/);
+});
+
+test('interrupted render evidence is reconciled only by later exact verified evidence', () => {
+  const input = { candidateId: candidate.output.chatAsset.assetId, candidateSha256: candidate.output.chatAsset.sha256, viewIds: [preview.output.assetId] };
+  const unknown = { kind: 'tool', name: 'chat_asset_render_evidence', status: 'unknown', input };
+  const verified = { kind: 'tool', name: 'chat_asset_render_evidence', status: 'ok', output: {
+    inputEvidence: 'verified', model: { assetId: input.candidateId, sha256: input.candidateSha256 }, suppliedViewIds: input.viewIds
+  }};
+  const resolve = rows => resolveCapabilityPrerequisites({ toolName: 'chat_asset_render_evidence', arguments: input, receipts: [candidate, inspect, preview, ...rows], availableTools: tools });
+  assert.equal(resolve([unknown, verified]).classification, 'ready');
+  assert.equal(resolve([verified, unknown]).classification, 'interrupted_execution');
+  assert.equal(resolve([unknown, { ...verified, output: { ...verified.output, suppliedViewIds: ['different'] } }]).classification, 'interrupted_execution');
+  assert.equal(resolve([unknown, { ...verified, output: { ...verified.output, inputEvidence: 'unverified' } }]).classification, 'interrupted_execution');
+});

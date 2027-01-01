@@ -56,11 +56,45 @@ function assertArtifactConnectPolicy(csp, pageUrl) {
   assert.equal(artifactConnectAllows(csp, pageUrl, page.origin + '/v1/projects/' + 'a'.repeat(32) + '/artifacts/' + 'b'.repeat(64) + '/other-token/dist/assets/bound-models.json'), false);
   assert.equal(artifactConnectAllows(csp, pageUrl, page.origin + page.pathname.replace(/\/artifacts\/[a-f0-9]{64}\//, '/artifacts/' + 'c'.repeat(64) + '/').replace(/\/dist\/index\.html$/, '/dist/assets/bound-models.json')), false);
   assert.equal(artifactConnectAllows(csp, pageUrl, 'https://evil.example/assets/bound-models.json'), false);
+  // A path-restricted connect-src is insufficient if image requests can exfiltrate
+  // signed preview tokens or project data to arbitrary HTTPS hosts.
+  const imageDirective = String(csp).split(';').map(part => part.trim())
+    .find(part => part.startsWith('img-src '));
+  assert.ok(imageDirective, 'Artifact HTML must explicitly define img-src');
+  const imageSources = imageDirective.slice('img-src '.length).split(/\s+/).filter(Boolean);
+  assert.deepEqual(imageSources, ['data:', 'blob:', page.origin + basePath]);
+  assert.equal(imageSources.includes("'self'"), false);
+  assert.equal(imageSources.includes('https:'), false);
+  assert.equal(imageSources.includes(page.origin), false);
 }
 const stub = {
   async authorizeProjectAccess({ projectId, projectKey }) { calls.push(['authorizeProjectAccess', projectId]); return { authorized: projectKey === projectAccessKey }; },
   async issueProjectPreviewCapability({ projectId, projectKey }) { calls.push(['issueProjectPreviewCapability', projectId]); return projectKey === projectAccessKey ? { token: 'a'.repeat(43), expiresAt: Date.now() + 900_000 } : null; },
   async authorizeProjectPreviewCapability({ projectId, token }) { calls.push(['authorizeProjectPreviewCapability', projectId]); return { authorized: token === 'a'.repeat(43) }; },
+  runtimeLaunches: new Map(),
+  runtimeGrants: new Map(),
+  async issueRuntimeLaunch(input) {
+    const code = 'c'.repeat(43);
+    const grantId = 'g'.repeat(43);
+    this.runtimeLaunches.set(code, { ...input, grantId, consumed: false });
+    this.runtimeGrants.set(grantId, input);
+    return { code, grantId, expiresAt: Date.now() + 60_000, path: input.path };
+  },
+  async consumeRuntimeLaunch({ code }) {
+    const launch = this.runtimeLaunches.get(code);
+    if (!launch || launch.consumed) return { authorized: false };
+    launch.consumed = true;
+    return { authorized: true, grantId: launch.grantId, kind: launch.kind, artifactDigest: launch.artifactDigest ?? null, path: launch.path };
+  },
+  async authorizeRuntimeGrant({ grantId, kind, artifactDigest = null }) {
+    if (grantId === 'g'.repeat(43) && kind === 'preview') {
+      return { authorized: true, capabilityToken: 'a'.repeat(43), executionNamespaceId: null, artifactDigest: null };
+    }
+    const grant = this.runtimeGrants.get(grantId);
+    if (!grant || grant.kind !== kind) return { authorized: false };
+    if (kind === 'artifact' && grant.artifactDigest !== artifactDigest) return { authorized: false };
+    return { authorized: true, capabilityToken: grant.capabilityToken, executionNamespaceId: grant.executionNamespaceId ?? null, artifactDigest: grant.artifactDigest ?? null };
+  },
   async appendJournalEntry({ key, value }) { if (journalRows.has(key)) throw new Error('JOURNAL_APPEND_ONLY'); journalRows.set(key, structuredClone(value)); },
   async listJournalEntries({ prefix }) { return [...journalRows.entries()].filter(([key]) => key.startsWith(prefix)).sort(([a],[b]) => a.localeCompare(b)).map(([,value]) => structuredClone(value)); },
   async getAgentIdempotency({ key }) { return structuredClone(idempotencyRows.get(key) ?? null); },
@@ -175,7 +209,9 @@ const env = {
   OPERATOR_API_TOKEN: operatorToken,
   RUNNER_CREDENTIALS_JSON: JSON.stringify({ 'runner-a': runnerToken }),
   VERIFIER_CREDENTIALS_JSON: JSON.stringify({ 'verifier-a': verifierToken }),
-  REPAIR_COORDINATOR: { getByName(name) { calls.push(['getByName', name]); return stub; } }
+  REPAIR_COORDINATOR: { getByName(name) { calls.push(['getByName', name]); return stub; } },
+  ARTIFACT_PUBLIC_ORIGIN: 'https://artifacts.repair.example',
+  STUDIO_PUBLIC_ORIGIN: 'https://repair.example'
 };
 const request = (path, { method = 'POST', token, identityHeader, identity, body, contentType = 'application/json' } = {}) =>
   new Request('https://repair.example' + path, {
@@ -215,7 +251,7 @@ test('project asset inventory issues short-lived private previews only for image
   assert.equal(result.status, 200);
   assert.equal(result.body.assets.length, 2);
   assert.equal(result.body.assets[0].previewUrl,
-    '/v1/projects/'+previewProjectId+'/preview-file/' + 'a'.repeat(43) + '/public%2Fassets%2Fhero.png');
+    '/v1/projects/'+previewProjectId+'/preview-file/public%2Fassets%2Fhero.png');
   assert.equal(result.body.assets[0].previewExpiresAt > Date.now(), true);
   assert.equal(Object.hasOwn(result.body.assets[1], 'previewUrl'), false);
   assert.equal(calls.filter(call => call[0] === 'issueProjectPreviewCapability').length, 1);
@@ -567,6 +603,22 @@ test('owner Mission progress exposes only a compact proof projection with projec
   assert.equal(Object.hasOwn(result.body, 'requirementContract'), false);
   assert.equal(JSON.stringify(result.body).includes('capability'), false);
   assert.equal(JSON.stringify(result.body).includes('resultDigest'), false);
+});
+
+test('owner Mission progress stays readable when no plan is committed', async () => {
+  const missionStub = {
+    ...stub,
+    async getMission() { return { projectId: previewProjectId, missionId: 'mission-1', state: 'blocked' }; },
+    async getMissionTaskStates() { throw new Error('must-not-read-task-store'); }
+  };
+  const missionEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return missionStub; } } };
+  const authorizedRequest = new Request('https://repair.example/v1/projects/' + previewProjectId + '/missions/mission-1/progress', {
+    method: 'GET', headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey) }
+  });
+  const result = await parsed(await handleRepairControlRequest(authorizedRequest, missionEnv));
+  assert.equal(result.status, 200);
+  assert.equal(result.body.progress.status, 'plan_not_committed');
+  assert.equal(result.body.missionState, 'blocked');
 });
 
 test('owner Mission progress rejects missing project credentials before reading Mission state', async () => {
@@ -1788,21 +1840,45 @@ test('chat writes generated source into the durable workspace with a live saved 
 
 test('project preview serves saved HTML with an isolated screenshot bridge and strict CSP', async () => {
   calls.length = 0;
-  const result = await handleRepairControlRequest(new Request(
+  const launched = await handleRepairControlRequest(new Request(
     'https://repair.example/v1/projects/' + previewProjectId + '/preview?revision=7',
     { method: 'GET', headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] } }
+  ), env);
+  assert.equal(launched.status, 200);
+  const launch = await launched.json();
+  assert.equal(launch.action, 'https://artifacts.repair.example/v1/projects/' + previewProjectId + '/preview-launch');
+  assert.equal(launch.code.includes('.'), false);
+  const consumed = await handleRepairControlRequest(new Request(launch.action, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      origin: 'https://repair.example',
+      'sec-fetch-site': 'same-site'
+    },
+    body: 'code=' + launch.code
+  }), env);
+  assert.equal(consumed.status, 303);
+  assert.equal(consumed.headers.get('location'), '/v1/projects/' + previewProjectId + '/preview-file/index.html');
+  const cookie = consumed.headers.get('set-cookie') ?? '';
+  assert.match(cookie, /^__Host-nyaninja_preview=/);
+  assert.match(cookie, /HttpOnly/);
+  assert.match(cookie, /Secure/);
+  assert.equal(cookie.includes('a'.repeat(43)), false);
+  const result = await handleRepairControlRequest(new Request(
+    'https://artifacts.repair.example/v1/projects/' + previewProjectId + '/preview-file/index.html',
+    { method: 'GET', headers: { cookie: cookie.split(';')[0] } }
   ), env);
   assert.equal(result.status, 200);
   assert.match(result.headers.get('content-type'), /text\/html/);
   assert.match(result.headers.get('content-security-policy'), /connect-src 'none'/);
-  assert.match(result.headers.get('content-security-policy'), /frame-ancestors 'self'/);
+  assert.match(result.headers.get('content-security-policy'), /frame-ancestors https:\/\/repair\.example/);
   assert.match(result.headers.get('content-security-policy'), /cdn\.tailwindcss\.com/);
   const html = await result.text();
-  assert.match(html, /src="\/v1\/projects\/[^"]+\/preview-file\/[A-Za-z0-9_-]{43}\/src\/game\.js"/);
+  assert.match(html, /src="\/v1\/projects\/[^"]+\/preview-file\/src\/game\.js"/);
   assert.match(html, /crossorigin="use-credentials"/);
   assert.match(html, /nyaninja\.preview\.screenshot/);
   assert.match(html, /nyaninja\.preview\.capture_failed/);
-  assert.match(html, new RegExp('/preview-file/' + 'a'.repeat(43) + '/'));
+  assert.equal(html.includes('a'.repeat(43)), false);
   assert.equal(calls.find(call => call[0] === 'getByName')[1], previewProjectId);
 });
 
@@ -1863,27 +1939,27 @@ test('project workspace listing and file reads stay behind the project key and h
 test('project preview resolves relative source files from the same persistent workspace', async () => {
   calls.length = 0;
   const result = await handleRepairControlRequest(new Request(
-    'https://repair.example/v1/projects/' + previewProjectId + '/preview-file/' + 'a'.repeat(43) + '/src/game.js',
-    { method: 'GET', headers: { origin: 'null' } }
+    'https://artifacts.repair.example/v1/projects/' + previewProjectId + '/preview-file/src/game.js',
+    { method: 'GET', headers: { cookie: '__Host-nyaninja_preview=' + 'g'.repeat(43), origin: 'https://artifacts.repair.example' } }
   ), env);
   assert.equal(result.status, 200);
   assert.match(result.headers.get('content-type'), /javascript/);
-  assert.equal(result.headers.get('access-control-allow-origin'), 'null');
+  assert.equal(result.headers.get('access-control-allow-origin'), 'https://artifacts.repair.example');
   assert.equal(result.headers.get('access-control-allow-credentials'), 'true');
-  assert.equal(result.headers.get('cross-origin-resource-policy'), 'cross-origin');
+  assert.equal(result.headers.get('cross-origin-resource-policy'), 'same-origin');
   assert.equal(await result.text(), '<main>game</main>');
   assert.equal(calls.find(call => call[0] === 'authorizeProjectPreviewCapability')[1], previewProjectId);
   assert.equal(calls.find(call => call[0] === 'readWorkspaceFile')[1].path, 'src/game.js');
   const css = await handleRepairControlRequest(new Request(
-    'https://repair.example/v1/projects/' + previewProjectId + '/preview-file/' + 'a'.repeat(43) + '/styles.css',
-    { method: 'GET', headers: { origin: 'null' } }
+    'https://artifacts.repair.example/v1/projects/' + previewProjectId + '/preview-file/styles.css',
+    { method: 'GET', headers: { cookie: '__Host-nyaninja_preview=' + 'g'.repeat(43) } }
   ), env);
   assert.equal(css.status, 200);
-  assert.ok((await css.text()).includes('/v1/projects/' + previewProjectId + '/preview-file/' + 'a'.repeat(43) + '/assets/hero.png'));
+  assert.ok((await css.text()).includes('/v1/projects/' + previewProjectId + '/preview-file/assets/hero.png'));
   calls.length = 0;
   const denied = await handleRepairControlRequest(new Request(
-    'https://repair.example/v1/projects/' + previewProjectId + '/preview-file/' + 'b'.repeat(43) + '/src/game.js',
-    { method: 'GET', headers: { origin: 'null' } }
+    'https://artifacts.repair.example/v1/projects/' + previewProjectId + '/preview-file/src/game.js',
+    { method: 'GET' }
   ), env);
   assert.equal(denied.status, 401);
   assert.equal(calls.some(call => call[0] === 'readWorkspaceFile'), false);
@@ -1987,7 +2063,7 @@ test('underspecified chat asks one clarification question without a model call',
     const done = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
     assert.equal(response.status, 200);
     assert.equal(modelCalls, 0);
-    assert.equal(done.status, 'completed_with_caveat');
+    assert.equal(done.status, 'awaiting_input');
     assert.equal(done.reason, 'CLARIFICATION_REQUIRED');
     assert.match(done.answer, /Vilken specifik artefakt/);
     assert.equal(done.workUnderstanding.proceedWithoutClarification, false);
@@ -1995,6 +2071,7 @@ test('underspecified chat asks one clarification question without a model call',
     assert.equal(saved.payload.outcomeVerification, 'not_run');
     assert.equal(saved.payload.receiptCount, 0);
     assert.equal(saved.payload.reason, 'CLARIFICATION_REQUIRED');
+    assert.equal(saved.payload.status, 'awaiting_input');
     assert.equal(typeof saved.payload.projectOutcome?.status, 'string');
   } finally {
     globalThis.fetch = originalFetch;
@@ -2443,7 +2520,7 @@ test('compiled artifact preview URL is signed, project-bound and points to the b
   const preview = buildArtifactPreviewUrl('https://studio.example/api/chat', {
     projectId,
     manifest: { artifactDigest, files: [{ path: 'dist/index.html' }] },
-    capability: { token: encoded + '.' + signature, expiresAt }
+    capability: { token: encoded + '.' + signature, expiresAt, artifactOrigin: 'https://artifacts.studio.example' }
   });
   assert.equal(preview.entrypoint, 'dist/index.html');
   assert.equal(preview.expiresAt, 1_900_000);
@@ -2464,8 +2541,9 @@ test('compiled artifact route validates its short-lived signature and serves onl
   })).toString('base64url');
   const signature = createHmac('sha256', Buffer.from(signingKey, 'base64')).update(encoded).digest('base64url');
   const preview = buildArtifactPreviewUrl('https://repair.example/api/chat', {
-    projectId, manifest, capability: { token: encoded + '.' + signature, expiresAt }
+    projectId, manifest, capability: { token: encoded + '.' + signature, expiresAt, artifactOrigin: 'https://artifacts.repair.example' }
   });
+  assert.equal(preview.url.includes(encoded), false);
   let lookedUp = null;
   const artifactEnv = {
     ...env,
@@ -2474,10 +2552,16 @@ test('compiled artifact route validates its short-lived signature and serves onl
       getByName(name) {
         lookedUp = name;
         return {
-          async getBuildArtifactFile({ artifactDigest, path, projectId: requestedProject, executionNamespaceId: requestedNamespace, token }) {
+          async createBuildArtifactPreviewCapability({ executionNamespaceId: requestedNamespace }) {
+            const payload = Buffer.from(JSON.stringify({
+              v: 1, projectId, executionNamespaceId: requestedNamespace, artifactDigest: manifest.artifactDigest, expiresAt
+            })).toString('base64url');
+            const signed = createHmac('sha256', Buffer.from(signingKey, 'base64')).update(payload).digest('base64url');
+            return { token: payload + '.' + signed, expiresAt };
+          },
+          async getBuildArtifactFile({ artifactDigest, path, projectId: requestedProject, token }) {
             assert.equal(artifactDigest, manifest.artifactDigest);
             assert.equal(requestedProject, projectId);
-            assert.equal(requestedNamespace, executionNamespaceId);
             const [tokenPayload, tokenSignature] = token.split('.');
             const expected = createHmac('sha256', Buffer.from(signingKey, 'base64')).update(tokenPayload).digest('base64url');
             if (tokenSignature !== expected) throw new Error('BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED');
@@ -2494,34 +2578,190 @@ test('compiled artifact route validates its short-lived signature and serves onl
       }
     }
   };
-  const served = await handleRepairControlRequest(new Request(preview.url), artifactEnv);
+  const launched = await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + projectId + '/artifacts/' + manifest.artifactDigest + '/launch',
+    { method: 'POST', headers: { cookie: projectAccessCookieHeader(projectId, projectAccessKey).split(';')[0], 'content-type': 'application/json' }, body: JSON.stringify({ path: 'dist/index.html' }) }
+  ), artifactEnv);
+  assert.equal(launched.status, 200);
+  const launch = await launched.json();
+  const consumed = await handleRepairControlRequest(new Request(launch.action, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      origin: 'https://repair.example',
+      'sec-fetch-site': 'same-site'
+    },
+    body: 'code=' + launch.code
+  }), artifactEnv);
+  assert.equal(consumed.status, 303);
+  const cleanUrl = 'https://artifacts.repair.example' + consumed.headers.get('location');
+  assert.equal(cleanUrl.includes(encoded), false);
+  const cookie = consumed.headers.get('set-cookie') ?? '';
+  assert.match(cookie, /^__Host-nyaninja_artifact=/);
+  assert.match(cookie, /HttpOnly/);
+  assert.match(cookie, /Secure/);
+  assert.match(cookie, /SameSite=None/);
+  assert.equal(cookie.includes(signature), false);
+  const served = await handleRepairControlRequest(new Request(cleanUrl, { headers: { cookie: cookie.split(';')[0] } }), artifactEnv);
   assert.equal(served.status, 200);
-  assert.match(served.headers.get('content-security-policy'), /base-uri https:\/\/repair\.example/);
-  assertArtifactConnectPolicy(served.headers.get('content-security-policy'), preview.url);
+  assert.match(served.headers.get('content-security-policy'), /base-uri https:\/\/artifacts\.repair\.example/);
+  assertArtifactConnectPolicy(served.headers.get('content-security-policy'), cleanUrl);
   const servedHtml = await served.text();
   assert.match(servedHtml, /built app/);
   assert.match(servedHtml, /nyaninja\.preview\.ready/);
   assert.match(servedHtml, /artifact: true/);
-  assert.match(servedHtml, new RegExp('/artifacts/' + manifest.artifactDigest + '/.*?/dist/assets/app\\.js'));
-  assert.equal(lookedUp, executionNamespaceId);
+  assert.match(servedHtml, new RegExp('/artifacts/' + manifest.artifactDigest + '/dist/assets/app\\.js'));
+  assert.equal(servedHtml.includes(encoded), false);
+  assert.match(lookedUp, /^exec-[a-f0-9]{64}$/);
 
-  const tampered = new URL(preview.url);
-  const parts = tampered.pathname.split('/');
-  parts[6] = parts[6].slice(0, -1) + (parts[6].endsWith('a') ? 'b' : 'a');
-  tampered.pathname = parts.join('/');
-  const denied = await handleRepairControlRequest(new Request(tampered), artifactEnv);
+  const denied = await handleRepairControlRequest(new Request(cleanUrl), artifactEnv);
   assert.equal(denied.status, 401);
 
-  const token = new URL(preview.url).pathname.split('/')[6];
-  const glbUrl = preview.url.replace(/\/dist\/index\.html$/, '/dist/public/assets/models/hero-1.glb');
-  const servedGlb = await handleRepairControlRequest(new Request(glbUrl), artifactEnv);
+  const glbUrl = cleanUrl.replace(/\/dist\/index\.html$/, '/dist/public/assets/models/hero-1.glb');
+  const servedGlb = await handleRepairControlRequest(new Request(glbUrl, { headers: { cookie: cookie.split(';')[0] } }), artifactEnv);
   assert.equal(servedGlb.status, 200);
-  const missingToken = glbUrl.replace('/' + token + '/', '/');
-  const missing = await handleRepairControlRequest(new Request(missingToken), artifactEnv);
+  const missing = await handleRepairControlRequest(new Request(glbUrl), artifactEnv);
   assert.equal(missing.status, 401);
   const missingBody = await missing.json();
   assert.equal(missingBody.error, 'BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED');
+
+  for (const pathname of [
+    new URL(preview.url).pathname.replace('/v1/', '/v1//'),
+    new URL(preview.url).pathname.replace('/artifacts/', '//artifacts/'),
+    new URL(preview.url).pathname.replace('/artifacts/', '/artifacts%2F'),
+    '/v1/projects/' + projectId + '//preview-file/index.html'
+  ]) {
+    const rejected = await handleRepairControlRequest(new Request('https://artifacts.repair.example' + pathname), artifactEnv);
+    assert.equal(rejected.status, 404);
+  }
+
+  // WHATWG Request/URL parsers rewrite %2e%2e before the handler sees pathname.
+  // Production stacks can still deliver the raw encoded path, so reject it on
+  // the raw request URL rather than the already-normalized pathname.
+  for (const rawPath of [
+    new URL(preview.url).pathname.replace('/dist/index.html', '/dist/%2e%2e/index.html'),
+    new URL(preview.url).pathname.replace('/dist/index.html', '/dist/%2E%2E/index.html'),
+    new URL(preview.url).pathname.replace('/dist/index.html', '/dist/%252e%252e/index.html'),
+    '/v1/projects/' + projectId + '/preview-file/dist/%2e%2e/index.html'
+  ]) {
+    const rejected = await handleRepairControlRequest({
+      url: 'https://artifacts.repair.example' + rawPath,
+      method: 'GET',
+      headers: new Headers()
+    }, artifactEnv);
+    assert.equal(rejected.status, 404, rawPath);
+  }
 });
+
+test('encoded artifact dot segments are rejected on the raw request path', async () => {
+  const projectId = 'd'.repeat(32);
+  const digest = 'e'.repeat(64);
+  const files = new Map([
+    ['index.html', { mediaType: 'text/html; charset=utf-8', bytes: new TextEncoder().encode('ROOT') }],
+    ['dist/index.html', { mediaType: 'text/html; charset=utf-8', bytes: new TextEncoder().encode('DIST') }]
+  ]);
+  const artifactEnv = {
+    ...env,
+    NYANINJA_EXECUTION: {
+      getByName() {
+        return {
+          async createBuildArtifactPreviewCapability({ projectId: requested, executionNamespaceId, artifactDigest }) {
+            const expiresAt = Date.now() + 10 * 60_000;
+            const encoded = Buffer.from(JSON.stringify({
+              v: 1, projectId: requested, executionNamespaceId, artifactDigest, expiresAt
+            })).toString('base64url');
+            return { token: encoded + '.' + 's'.repeat(43), expiresAt };
+          },
+          async getBuildArtifactFile({ path }) {
+            const file = files.get(path);
+            return file ? { file: { path, mediaType: file.mediaType }, bytes: file.bytes } : null;
+          }
+        };
+      }
+    }
+  };
+  const launched = await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + projectId + '/artifacts/' + digest + '/launch',
+    {
+      method: 'POST',
+      headers: {
+        cookie: projectAccessCookieHeader(projectId, projectAccessKey).split(';')[0],
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({ path: 'dist/index.html' })
+    }
+  ), artifactEnv);
+  assert.equal(launched.status, 200);
+  const launch = await launched.json();
+  const consumed = await handleRepairControlRequest(new Request(launch.action, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      origin: 'https://repair.example',
+      'sec-fetch-site': 'same-site'
+    },
+    body: 'code=' + launch.code
+  }), artifactEnv);
+  assert.equal(consumed.status, 303);
+  const cookie = (consumed.headers.get('set-cookie') ?? '').split(';')[0];
+  const rawGet = path => handleRepairControlRequest({
+    url: 'https://artifacts.repair.example' + path,
+    method: 'GET',
+    headers: new Headers({ cookie })
+  }, artifactEnv);
+
+  const canonical = await rawGet('/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/index.html');
+  assert.equal(canonical.status, 200);
+  assert.match(await canonical.text(), /DIST/);
+
+  const parent = await rawGet('/v1/projects/' + projectId + '/artifacts/' + digest + '/index.html');
+  assert.equal(parent.status, 200);
+  assert.match(await parent.text(), /ROOT/);
+
+  for (const path of [
+    '/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/../index.html',
+    '/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/%2e%2e/index.html',
+    '/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/%2E%2E/index.html',
+    '/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/.%2e/index.html',
+    '/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/%2e./index.html',
+    '/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/%2e/index.html',
+    '/v1/projects/' + projectId + '/artifacts/' + digest + '/dist%2findex.html',
+    '/v1/projects/' + projectId + '/artifacts/' + digest + '/dist%5cindex.html',
+    '/v1//projects/' + projectId + '/artifacts/' + digest + '/dist/index.html'
+  ]) {
+    const rejected = await rawGet(path);
+    assert.equal(rejected.status, 404, path);
+    assert.equal((await rejected.json()).error, 'NOT_FOUND', path);
+  }
+});
+
+test('launch redeem POST requires the Studio Origin and a cross-site or same-site fetch', async () => {
+  const launched = await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/preview?revision=7',
+    { method: 'GET', headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] } }
+  ), env);
+  assert.equal(launched.status, 200);
+  const launch = await launched.json();
+  const redeem = headers => handleRepairControlRequest(new Request(launch.action, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers },
+    body: 'code=' + launch.code
+  }), env);
+
+  const missingOrigin = await redeem({});
+  assert.equal(missingOrigin.status, 403);
+  assert.equal((await missingOrigin.json()).error, 'RUNTIME_LAUNCH_ORIGIN_REJECTED');
+
+  const foreign = await redeem({ origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' });
+  assert.equal(foreign.status, 403);
+
+  const sameOrigin = await redeem({ origin: 'https://repair.example', 'sec-fetch-site': 'same-origin' });
+  assert.equal(sameOrigin.status, 403);
+
+  const accepted = await redeem({ origin: 'https://repair.example', 'sec-fetch-site': 'same-site' });
+  assert.equal(accepted.status, 303);
+});
+
 
 
 test('chat answer policy requires captured artifact and completed Browser Run receipts for those claims', async () => {
@@ -2768,7 +3008,7 @@ test('artifact Browser Run evidence distinguishes inspected, failed and inconclu
 
 test('playable artifact event exposes only the exact same-origin signed build artifact', () => {
   const digest = 'a'.repeat(64);
-  const url = 'https://nyaninja.cryptchat.chat/v1/projects/project-1/artifacts/' + digest + '/' + 'b'.repeat(43) + '/dist/index.html';
+  const url = 'https://artifacts.cryptchat.chat/v1/projects/project-1/artifacts/' + digest + '/dist/index.html';
   const build = { artifactDigest: digest, artifactManifest: { artifactDigest: digest },
     artifactPreview: { status: 'available', url, entrypoint: 'dist/index.html', expiresAt: 1_800_000_000_000 } };
   const event = buildPlayableArtifactEvent(build, 'https://nyaninja.cryptchat.chat/api/chat');
@@ -3792,7 +4032,7 @@ test('game outcome stays incomplete until a gameplay probe passes against the ex
     workspaceIntegrityStatus:'verified',artifactStatus:'captured',
     artifactPreview:{status:'available',url:'https://repair.example/v1/projects/'+previewProjectId+'/artifacts/'+digest+'/capability/dist/index.html'},browserStatus:'inspected',
     browserEvidence:{status:'inspected',artifactDigest:digest},
-    artifactManifest:{artifactDigest:digest},assetAudit:{status:'not_applicable'}};
+    artifactManifest:{workspaceRevision: 7, artifactDigest:digest},assetAudit:{status:'not_applicable'}};
   const receipt={kind:'tool',name:'project_build',status:'ok',output:build};
   assert.equal(summarizeProjectOutcome([receipt],'Skapa ett Snake-spel').status,'incomplete');
   assert.equal(summarizeProjectOutcome([receipt],'Create a standalone Canvas RPG').gameRequired,true);
@@ -3873,7 +4113,7 @@ test('non-game project builds do not require a gameplay probe, but still require
     workspaceIntegrityStatus:'verified',artifactStatus:'captured',
     artifactPreview:{status:'available'},browserStatus:'inspected',
     browserEvidence:{status:'inspected',artifactDigest:'f'.repeat(64)},
-    artifactManifest:{artifactDigest:'f'.repeat(64)},assetAudit:{status:'verified'}};
+    artifactManifest:{workspaceRevision: 7, artifactDigest:'f'.repeat(64)},assetAudit:{status:'verified'}};
   const outcome=summarizeProjectOutcome([{kind:'tool',name:'project_build',status:'ok',output}],
     'Build a simple static website');
   assert.equal(outcome.status,'passed');
@@ -3924,7 +4164,7 @@ test('exploration of a signed artifact cannot satisfy or cancel the gameplay con
   const build = { schema: 'nyaninja/project-build-result/v1', status: 'commands_passed',
     workspaceIntegrityStatus: 'verified', artifactStatus: 'captured', artifactPreview: { status: 'available' },
     browserStatus: 'inspected', browserEvidence: { status: 'inspected', artifactDigest: digest },
-    artifactManifest: { artifactDigest: digest }, assetAudit: { status: 'not_applicable' } };
+    artifactManifest: { workspaceRevision: 7, artifactDigest: digest }, assetAudit: { status: 'not_applicable' } };
   const receipt = { kind: 'tool', name: 'project_build', status: 'ok', output: build };
   const exploration = { kind: 'tool', name: 'gameplay_probe_artifact', status: 'ok', output: {
     schema: 'nyaninja/artifact-exploration/v1', status: 'passed', verification: 'passed', verdict: 'exploration_only', artifactDigest: digest } };
@@ -4398,7 +4638,7 @@ test('game outcome follows the playtest claim ledger and goes stale after edits'
     schema: 'nyaninja/project-build-result/v1', status: 'commands_passed', workspaceIntegrityStatus: 'verified', artifactStatus: 'captured',
     artifactPreview: { status: 'available', url: 'https://repair.example/v1/projects/' + previewProjectId + '/artifacts/' + digest + '/capability/dist/index.html' },
     browserStatus: 'inspected', browserEvidence: { status: 'inspected', artifactDigest: digest },
-    artifactManifest: { artifactDigest: digest }, assetAudit: { status: 'not_applicable' }, claimLedger } });
+    artifactManifest: { workspaceRevision: 7, artifactDigest: digest }, assetAudit: { status: 'not_applicable' }, claimLedger } });
   const goal = 'Skapa ett action-RPG med attacker, loot och en boss';
   const ok = summarize([build(ledger('ok'))], goal);
   assert.equal(ok.status, 'passed');
@@ -5489,4 +5729,51 @@ test('a later failure, source edit, incomplete sync or echoed command cannot sup
     [{...pass,input:{command:'npm run lint'}}],
     [{...pass,output:{exitCode:0,workspaceSync:{complete:false}}}]
   ]) assert.equal((await policy.validate('I tested the project.',receipts)).ok,false);
+});
+
+test('owner asset deletion uses the existing reference and hash checks and returns a deletion receipt', async () => {
+  const sha256 = 'a'.repeat(64), assetId = 'hero-image', path = 'public/assets/hero.png';
+  let referenced = true, deleted = false;
+  const assetProject = {
+    ...stub,
+    async getProjectAsset() { return deleted ? null : {assetId, path, sha256}; },
+    async getWorkspaceReferenceSnapshot() { return {revision: 7, files: referenced ? [{path:'index.html', content:'<img src="assets/hero.png">'}] : []}; },
+    async deleteProjectAsset(input) {
+      assert.equal(input.expectedSha256, sha256);
+      assert.equal(input.expectedWorkspaceRevision, 7);
+      deleted = true;
+      return {deleted: true, assetId, sha256, r2ObjectRetained: true};
+    }
+  };
+  const assetEnv = { ...env, REPAIR_COORDINATOR: {getByName(){return assetProject;}} };
+  const endpoint = '/v1/projects/'+previewProjectId+'/assets/'+assetId;
+  const remove = async (hash, key = projectAccessKey, origin) => parsed(await handleRepairControlRequest(new Request('https://repair.example'+endpoint, {
+    method:'DELETE', headers:{ 'content-type':'application/json', ...(key?{'x-nyaninja-project-key':key}:{}), ...(origin?{origin}:{}) },
+    body:JSON.stringify({expectedSha256:hash})
+  }),assetEnv));
+  assert.equal((await remove(sha256, null)).status,401);
+  assert.equal((await remove(sha256, projectAccessKey, 'https://untrusted.example')).status,403);
+  assert.equal((await remove('b'.repeat(64))).status,409);
+  assert.equal((await remove(sha256)).body.error,'PROJECT_ASSET_STILL_REFERENCED');
+  assert.equal(deleted,false);
+  referenced = false;
+  const result = await remove(sha256);
+  assert.equal(result.status,200);
+  assert.equal(result.body.asset.deleted,true);
+  assert.equal(result.body.asset.r2ObjectRetained,true);
+  assert.equal((await remove(sha256)).body.error,'PROJECT_ASSET_NOT_FOUND');
+});
+
+test('project mission status needs project access and excludes operator recovery data', async () => {
+  const url = 'https://repair.example/v1/projects/' + previewProjectId + '/missions/m-status';
+  const scoped = { ...env, OPERATOR_API_TOKEN: undefined, REPAIR_COORDINATOR: { getByName: () => ({
+    ...stub,
+    async getMission(query) { return { ...query, state: 'executing', goal: 'private', events: ['private'] }; }
+  }) } };
+  const denied = await handleRepairControlRequest(new Request(url), scoped);
+  assert.equal(denied.status, 401);
+  const headers = { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] };
+  const result = await parsed(await handleRepairControlRequest(new Request(url,{headers}), scoped));
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, {ok:true, mission:{projectId:previewProjectId,missionId:'m-status',state:'executing',updatedAt:null}});
 });

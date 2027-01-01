@@ -70,6 +70,7 @@ const WEB_AGENT = [
   /^src\/core\/causal-hypothesis\.mjs$/,
   /^src\/core\/closed-loop-decision\.mjs$/,
   /^src\/runner\/browser-resume-url-store\.mjs$/,
+  /^test\/browser-resume-chromium\.test\.mjs$/,
   /^test\/browser-handoff-target\.test\.mjs$/,
   /^test\/chat-experience\.test\.mjs$/,
   /^\.github\/workflows\/web-agent-proof\.yml$/
@@ -86,6 +87,8 @@ const BROWSER_GAME = [
   /^src\/adapters\/game\/playwright-canvas-capture\.mjs$/,
   /^src\/adapters\/game\/playwright-engine-xray\.mjs$/,
   /^src\/adapters\/game\/artifact-playtest\.mjs$/,
+  /^src\/runner\/project-preview-http\.mjs$/,
+  /^test\/artifact-egress-chromium\.test\.mjs$/,
   /^test\/gameplay-contract\.test\.mjs$/,
   /^src\/reality\/runtime-/,
   /^src\/reality\/engine-xray\.mjs$/,

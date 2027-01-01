@@ -72,3 +72,15 @@ test('publication requests require approval and stored understanding is reused',
   ]);
   assert.equal(restored.digest, understanding.digest);
 });
+
+test('resource references leave independent operations available to Operator', () => {
+  for (const goal of [
+    'Debug mission history locally. Compare with GitHub issue 42 if available.',
+    'Inspect browser observations and verify Blender, Linux and Godot in the workspace.',
+    'Debug this project and inspect repo evidence if available',
+    'Build this website in the workspace'
+  ]) {
+    const work = composeWorkUnderstanding({ goal });
+    assert.equal(ownerClarificationAnswer(work), null, goal);
+  }
+});

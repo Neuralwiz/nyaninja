@@ -1,3 +1,4 @@
+import { retrieveContinuityContext } from '../core/cognitive-continuity.mjs';
 import { runProjectFinanceReview } from '../tools/finance-review.mjs';
 import { FINANCE_SYNTHETIC_SOURCES } from '../core/finance-fixtures.mjs';
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
@@ -238,4 +239,37 @@ export async function handleProjectMemoryRoutes(request, env, url, parts, projec
     }
   } catch (error) { return failure(error); }
   return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
+}
+
+
+export async function handleProjectContinuityRoutes(request, env, url, parts, projectId) {
+  if (request.method !== 'GET' || parts.length !== 4) return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
+  const access = await authorizeProjectPreview(request, projectId, env);
+  if (access.response) return access.response;
+  const project = access.project;
+  try {
+    const query = url.searchParams.get('q') ?? '';
+    const missionId = url.searchParams.get('missionId') ?? null;
+    const [records, checkpoints, recentMissions, workspaceSnapshot, projectAssets] = await Promise.all([
+      typeof project.listProjectMemory === 'function' ? project.listProjectMemory({ projectId }).catch(() => []) : Promise.resolve([]),
+      typeof project.listContinuityCheckpoints === 'function' ? project.listContinuityCheckpoints({ projectId, excludeMissionId: missionId, limit: 40 }).catch(() => []) : Promise.resolve([]),
+      typeof project.listRecentMissions === 'function' ? project.listRecentMissions({ projectId, limit: 12, excludeMissionId: missionId }).catch(() => []) : Promise.resolve([]),
+      typeof project.getWorkspaceSnapshot === 'function' ? project.getWorkspaceSnapshot().catch(() => null) : Promise.resolve(null),
+      typeof project.listProjectAssets === 'function' ? project.listProjectAssets({ projectId }).catch(() => []) : Promise.resolve([])
+    ]);
+    const missions = Array.isArray(recentMissions) ? recentMissions : Array.isArray(recentMissions?.missions) ? recentMissions.missions : [];
+    const packet = retrieveContinuityContext({
+      projectId,
+      currentMissionId: missionId,
+      message: query,
+      projectMemoryRecords: records,
+      checkpoints,
+      missions,
+      workspaceSnapshot,
+      projectAssets
+    });
+    return response(200, { ok: true, projectId, continuity: packet });
+  } catch {
+    return response(503, { ok: false, error: 'PROJECT_CONTINUITY_UNAVAILABLE' });
+  }
 }

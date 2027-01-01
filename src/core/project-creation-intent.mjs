@@ -8,6 +8,14 @@
 
 const CREATION_VERB = /^(?:(?:skapa|bygg(?:a)?|starta|gör|designa|utveckla)|(?:create|build|make|start|design|develop))\b/i;
 const WANT_NEW = /^(?:(?:jag|vi)\s+vill\s+(?:skapa|bygga|göra|designa)|(?:i\s+want\s+to|we\s+want\s+to)\s+(?:create|build|make|design))\b/i;
+// Distinguish the requested deliverable from an asset intended for a game.
+export function requestsPlayableEncounter(value) {
+  const prompt = normalizePrompt(value);
+  const lead = prompt.match(CREATION_VERB) ?? prompt.match(WANT_NEW);
+  if (!lead) return false;
+  const subject = prompt.slice(lead[0].length).trim().split(/\s+(?:for|för|till|in|i|with|med)\s+/i, 1)[0];
+  return /^(?:[\p{L}\d-]+\s+){0,4}(?:spelbar[ta]?|playable)\s+(?:[\p{L}\d-]+\s+){0,4}(?:bossmöte|bosstrid|bossfight|encounter|fight|slice|demo)\b/iu.test(subject);
+}
 // Swedish compounds like plattformsspel / pusselspel count as a game noun.
 const GAME_OR_PROJECT = /\b(?:\p{L}*spel|projekt|games?|projects?)\b/iu;
 const FEATURE_NOT_GAME = /\b(?:spel[- ]?läge|game[- ]?mode|level|feature|karaktär|character|fiende|enemy|boss|bana|map|hud|ui|overlay|läge|mode)\b/i;
@@ -54,6 +62,9 @@ export function isNewGameCreationRequest(message = '') {
   const value = normalizePrompt(message);
   if (!value || value.length > 2000) return false;
   if (isGameContinuationRequest(value)) return false;
+  if (requestsPlayableEncounter(value)) {
+    return !/\b(?:för|for|till|in|i)\s+(?:(?:ett|en|a|an|the)\s+)?(?:befintligt|befintliga|existing|current|this|spelet|projektet|game|project)\b/i.test(value);
+  }
   if (isAssetOrModelRequest(value)) return false;
   if (EXPLICIT_NEW_PROJECT.test(value)) return true;
   if (QUESTION_NOT_CREATE.test(value) && !CREATION_VERB.test(value) && !WANT_NEW.test(value)) return false;

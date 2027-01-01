@@ -69,6 +69,18 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
   open_blend: Object.freeze({ required: [], args: { path: 'assets/application/scene.blend' } }),
   render_views: Object.freeze({ required: [], args: { views: BLENDER_RENDER_VIEWS, width: 'integer', height: 'integer' } }),
   export_glb: Object.freeze({ required: [], args: { path: 'assets/application/export.glb' } }),
+  add_armature: Object.freeze({ required: ['name', 'bones'], args: { name: 'string', bones: 'array of {name, head:[x,y,z], tail:[x,y,z], parent?}' } }),
+  bind_mesh: Object.freeze({ required: ['mesh', 'armature'], args: { mesh: 'mesh name', armature: 'armature name' } }),
+  add_action: Object.freeze({
+    required: ['armature', 'name', 'keyframes'],
+    args: {
+      armature: 'armature name',
+      name: 'action name',
+      keyframes: 'array of {bone, frame, rotation?, location?}',
+      events: 'optional array of {name, time} gameplay events carried into the exported GLB clip extras',
+      loop: 'optional boolean'
+    }
+  }),
   add_camera: Object.freeze({ required: ['name'], args: { name: 'string', location: '[x,y,z]', lookAt: '[x,y,z]' } }),
   add_light: Object.freeze({ required: ['name'], args: { name: 'string', kind: ['AREA', 'SUN', 'POINT', 'SPOT'], location: '[x,y,z]', energy: 'number' } }),
   add_material: Object.freeze({ required: ['name'], args: { name: 'string', object: 'mesh name', color: '[r,g,b]', metallic: 'number', roughness: 'number', emission: '[r,g,b]', emissionStrength: 'number', transmission: 'number', alpha: 'number',
@@ -368,6 +380,17 @@ export function validateIsolatedScriptArgs(args) {
     throw new Error('BLENDER_SCRIPT_PRESERVATION_FAILED');
   }
   return true;
+}
+
+export function blenderResultBoundToRequest(result, { requestId, requestSha256 } = {}) {
+  return Boolean(
+    result &&
+    result.schema === 'nyaninja/blender-bridge-result/v1' &&
+    typeof requestId === 'string' && requestId &&
+    result.requestId === requestId &&
+    typeof requestSha256 === 'string' && /^[a-f0-9]{64}$/.test(requestSha256) &&
+    result.requestSha256 === requestSha256
+  );
 }
 
 export function blenderBridgeCommand({

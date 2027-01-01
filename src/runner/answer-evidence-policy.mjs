@@ -241,9 +241,21 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
       }
       if (summary.length) return 'Verifierade Linux-kommandon: ' + summary.join('; ') + '. Jag kan däremot inte styrka andra åtgärder än dessa.';
       const knowledge = composeSourceKnowledgeState(receipts);
+      const failedRuns = (Array.isArray(receipts) ? receipts : []).filter(receipt =>
+        receipt?.kind === 'tool' && receipt.name === 'terminal_exec' &&
+        Number.isInteger(receipt.output?.exitCode) && receipt.output.exitCode !== 0 &&
+        typeof receipt.input?.command === 'string')
+        .map(receipt => receipt.input.command.slice(0, 100) + ' (exit ' + receipt.output.exitCode + ')')
+        .slice(0, 4);
       if (knowledge.applies && !knowledge.sourceRead) {
-        return 'Källan lästes inte. Ett misslyckat eller ofullständigt källanrop är inte evidens för filinnehåll. Resultatet är ofullständigt' +
+        const caveat = 'Källan lästes inte. Ett misslyckat eller ofullständigt källanrop är inte evidens för filinnehåll. Resultatet är ofullständigt' +
           (knowledge.lastFailureCode ? ' (' + knowledge.lastFailureCode + ')' : '') + '.';
+        const observed = failedRuns.length ? ' Misslyckade kommandon: ' + failedRuns.join('; ') + '.' : '';
+        const preserved = typeof _text === 'string' ? _text.trim() : '';
+        return (preserved ? preserved + '\n\n' : '') + caveat + observed;
+      }
+      if (failedRuns.length) {
+        return 'Misslyckade Linux-kommandon: ' + failedRuns.join('; ') + '. De är inte evidens för att innehållet lästes.';
       }
       return 'Jag kan inte styrka att projektfiler ändrades eller att några Linux-kommandon kördes i den här körningen.';
     }

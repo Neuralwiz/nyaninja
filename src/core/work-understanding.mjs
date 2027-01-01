@@ -78,7 +78,7 @@ function knowledgeGaps(goal, capabilities, { repositoryKnown = false } = {}) {
     gaps.push('repository_identity');
   }
   if (capabilities.includes('browser') && !/https?:\/\//i.test(text)) gaps.push('target_url');
-  if (/\b(?:this|that|it|det|den)\b/i.test(text) && text.trim().split(/\s+/).length <= 6) {
+  if (/\b(?:this|that|it|det|den)\b/i.test(text) && text.trim().split(/\s+/).length <= 2) {
     gaps.push('referent');
   }
   return Object.freeze(gaps);
@@ -86,8 +86,7 @@ function knowledgeGaps(goal, capabilities, { repositoryKnown = false } = {}) {
 
 function clarificationQuestion(gaps) {
   if (gaps.includes('referent')) return 'Which specific artifact, repository or page should this assignment use?';
-  if (gaps.includes('target_url')) return 'Which exact URL should be opened?';
-  if (gaps.includes('repository_identity')) return 'Which repository should be inspected?';
+  // Resource hints do not establish that the entire assignment depends on them.
   return null;
 }
 
@@ -190,8 +189,7 @@ export function ownerClarificationAnswer(understanding) {
   if (gaps.includes('referent')) {
     return 'Vilken specifik artefakt, vilket repository eller vilken sida ska det här uppdraget använda?';
   }
-  if (gaps.includes('target_url')) return 'Vilken exakt URL ska öppnas?';
-  if (gaps.includes('repository_identity')) return 'Vilket repository ska inspekteras?';
+  if (gaps.length) return null;
   return typeof understanding.clarificationQuestion === 'string' ? understanding.clarificationQuestion : null;
 }
 

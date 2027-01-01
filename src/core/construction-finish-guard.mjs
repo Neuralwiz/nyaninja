@@ -1,4 +1,10 @@
 import { productPrerequisiteState, productPrerequisiteToolHints } from './product-capability-prerequisites.mjs';
+import {
+  constructionCapabilitiesForFeedback,
+  constructionOutcomesForFeedback,
+  nextEvidenceBoundApplicationStep,
+  projectConstructionEvidenceReceipts
+} from './application-orchestration.mjs';
 import { assessConstructionMethodReuse, situationFromMeasurement } from './construction-method-memory.mjs';
 import { creativeStructureDigest, structureRequiresObservation } from './creative-geometry-structure.mjs';
 import { lastPreviewFailure, previewFailureStillApplies } from './preview-failure-scope.mjs';
@@ -26,6 +32,20 @@ function suppliedVisualInputs(state) {
   return Array.isArray(state.render?.suppliedViewIds) && state.render.suppliedViewIds.length > 0;
 }
 const deliveryTools = new Set(['chat_asset_compile_graph','chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest','chat_asset_revise_graph','chat_asset_repair_draft']);
+const READ_ONLY_APPLICATION_OPS = new Set([
+  'inspect', 'measure_geometry', 'sample_motion', 'analyze_topology',
+  'save_blend', 'render_views', 'export_glb', 'open_blend'
+]);
+function revisedStoredAsset(row) {
+  if (row?.kind !== 'tool' || row.status !== 'ok') return false;
+  if (row.name === 'chat_asset_revise_graph' || row.name === 'chat_asset_import_engine_manifest') {
+    return row.output?.status === 'candidate_stored' || row.output?.status === 'ok';
+  }
+  if (row.name !== 'application_invoke' || (row.output?.status != null && row.output.status !== 'ok')) return false;
+  const operations = Array.isArray(row.input?.operations) ? row.input.operations
+    : Array.isArray(row.output?.operationResults) ? row.output.operationResults : [];
+  return operations.some(item => typeof item?.op === 'string' && !READ_ONLY_APPLICATION_OPS.has(item.op));
+}
 // Project only trusted tool receipts; a new revision invalidates prior inspection.
 export function constructionState(rows = []) {
   const state = productPrerequisiteState(rows);
@@ -227,6 +247,17 @@ export function boundRenderEvidence(rows = [], state = constructionState(rows), 
   return null;
 }
 
+function verifiedBuiltArtifact(rows = []) {
+  const build = [...(Array.isArray(rows) ? rows : [])].reverse().find(row =>
+    row?.kind === 'tool' && row.name === 'project_build' && row.status === 'ok' &&
+    row.output?.schema === 'nyaninja/project-build-result/v1' && row.output?.status === 'commands_passed');
+  const digest = build?.output?.artifactManifest?.artifactDigest;
+  return typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest) &&
+    build.output?.browserStatus === 'inspected' && build.output?.artifactStatus === 'captured' &&
+    build.output?.browserEvidence?.status === 'inspected' &&
+    build.output?.browserEvidence?.artifactDigest === digest;
+}
+
 function packagedApplicationDelivery(rows = []) {
   for (let index = (Array.isArray(rows) ? rows : []).length - 1; index >= 0; index--) {
     const row = rows[index];
@@ -287,9 +318,7 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
   if (state.candidate) {
     if (isCreativeRevisionRequest(goal)) {
       const visual = rows.filter(row => row?.kind === 'tool' && row.name === 'application_visual_observe' && row.status === 'ok').at(-1);
-      const revised = rows.filter(row => row?.kind === 'tool' && row.status === 'ok' &&
-        ['chat_asset_revise_graph', 'chat_asset_import_engine_manifest', 'application_invoke'].includes(row.name) &&
-        (row.output?.status === 'candidate_stored' || row.output?.status === 'ok')).at(-1);
+      const revised = rows.filter(revisedStoredAsset).at(-1);
       if (!visual) return {reason:'MODEL_VISUAL_EVIDENCE_INCOMPLETE',message:'Revise the existing stored asset. Observe the current revision with application_visual_observe or chat_asset_render_preview before claiming the requested improvement.'};
       if (!revised || rows.indexOf(revised) < rows.indexOf(visual))
         return {reason:'MODEL_DELIVERY_INCOMPLETE',message:'The owner asked to improve the existing asset. Apply a targeted revision to that same asset and store the new revision. Do not replace it with a new identity unless asked.'};
@@ -333,6 +362,7 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
   if (packaged) {
     return {reason:'MODEL_DELIVERY_INCOMPLETE',message:'A Blender GLB is packaged at ' + packaged.manifestPath + '. Import that exact manifest with chat_asset_import_engine_manifest so Studio can inspect, rotate and play the stored asset. Packaging is not Studio delivery.'};
   }
+  if (verifiedBuiltArtifact(rows)) return null;
   return {reason:'MODEL_DELIVERY_INCOMPLETE',message: available
     ? 'The owner requested an actual stored model, animation or asset, not a plan. No verified stored candidate exists in this run. Use an authorized construction tool now, correcting any returned diagnostic or changing method. If budget or capability prevents delivery, explicitly report the blocker and incomplete result. Never claim a deliverable exists without a receipt.'
     : 'Model delivery is incomplete: the construction tool is unavailable. Report the actual capability blocker; do not claim delivery.'};
@@ -605,6 +635,28 @@ function recordedConstructionTarget(target) {
   });
 }
 
+function evidenceBoundNextStep(rows, goal, availableTools, { candidate = false } = {}) {
+  const outcomes = constructionOutcomesForFeedback({
+    physical: structureRequiresObservation(goal) || isModelDeliveryRequest(goal),
+    visual: requiresVisualReview(goal) || /\b(?:preview|render\w*|förhands\w*|rendera)\b/i.test(String(goal ?? '')),
+    revision: isCreativeRevisionRequest(goal),
+    candidate
+  });
+  if (!outcomes.length) return null;
+  return nextEvidenceBoundApplicationStep(projectConstructionEvidenceReceipts(rows), {
+    outcomes,
+    capabilities: constructionCapabilitiesForFeedback(availableTools)
+  });
+}
+
+function evidenceBoundConstructionHints(rows, goal, availableTools, { candidate = false, revision = false } = {}) {
+  const next = evidenceBoundNextStep(rows, goal, availableTools, { candidate });
+  const fallback = revision
+    ? ['application_visual_observe', 'application_invoke', 'chat_asset_import_engine_manifest', 'chat_asset_inspect']
+    : ['application_discover', 'application_invoke', 'application_observe', 'application_visual_observe', 'chat_asset_import_engine_manifest', 'chat_asset_strategy_review'];
+  return next?.tool ? [next.tool, ...fallback.filter(name => name !== next.tool)] : fallback;
+}
+
 export function constructionFeedback(rows = [], goal = '', availableTools = [], { remainingUsd = null, constructionMethods = [], environmentDigest = null, constructionTarget = null } = {}) {
   const target = recordedConstructionTarget(constructionTarget);
   if (!isModelDeliveryRequest(goal) && !isCreativeRevisionRequest(goal) && !target) return null;
@@ -656,9 +708,9 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
         : ['chat_asset_read_graph',failure.tool,'chat_asset_strategy_review']
     : !candidate && packagedApplicationDelivery(rows) ? ['chat_asset_import_engine_manifest','application_visual_observe']
     : !candidate ? (structureRequiresObservation(goal) && available.has('application_invoke')
-        ? ['application_discover','application_invoke','application_observe','application_visual_observe','chat_asset_import_engine_manifest','chat_asset_strategy_review']
+        ? evidenceBoundConstructionHints(rows, goal, availableTools, { candidate: false })
         : ['application_discover','application_invoke','chat_asset_strategy_review','chat_asset_compile_graph','engine_runtime_probe'])
-    : isCreativeRevisionRequest(goal) ? ['application_visual_observe','application_invoke','chat_asset_import_engine_manifest','chat_asset_inspect']
+    : isCreativeRevisionRequest(goal) ? evidenceBoundConstructionHints(rows, goal, availableTools, { candidate: true, revision: true })
     : !state.inspection ? ['chat_asset_inspect','application_visual_observe']
     : !hasSuppliedViews && (state.publishedRaster || state.render?.inputEvidence === 'verified')
       ? ['chat_asset_render_evidence']
@@ -672,8 +724,10 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
   const hints = [...(methodEscalation ? ['application_discover', 'application_invoke'] : []), ...preferred, ...laboratory];
   const targetHints = target && available.has('chat_asset_revision_brief')
     ? ['chat_asset_revision_brief', ...hints] : hints;
+  const evidenceBoundNext = evidenceBoundNextStep(rows, goal, availableTools, { candidate: Boolean(candidate) });
   return {schema:'nyaninja/construction-feedback/v1',
     toolHints:targetHints.filter((name,index) => available.has(name) && targetHints.indexOf(name) === index),
+    evidenceBoundNext,
     ...(target ? {
       constructionTarget: target,
       observations: [

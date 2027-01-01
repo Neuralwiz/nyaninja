@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
-import { artifactObservationUrlDigest, buildArtifactPreviewUrl, buildPlayableArtifactEvent, redactArtifactObservationUrl, resolveBuildHtmlEntrypoint, summarizeBuildArtifactBrowserRun } from '../src/runner/artifact-browser-contract.mjs';
+import { artifactObservationUrlDigest, buildArtifactPreviewUrl, buildPlayableArtifactEvent, redactArtifactLoggedRequest, redactArtifactObservationUrl, resolveBuildHtmlEntrypoint, summarizeBuildArtifactBrowserRun } from '../src/runner/artifact-browser-contract.mjs';
 
 test('compiled-artifact Browser Run binds the captured screenshot bytes to a digest', () => {
   const screenshot = { type: 'browser_screenshot', mediaType: 'image/png', data: 'aGVsbG8=' };
@@ -95,6 +95,52 @@ test('artifact URL redaction removes the capability slot by route position', () 
   assert.equal(redactArtifactObservationUrl('https://studio.example/assets/hero.png?token=query-secret#frag'), 'https://studio.example/assets/hero.png');
 });
 
+test('logged artifact requests never retain launch codes or grant values', () => {
+  const projectId = 'a'.repeat(32);
+  const digest = 'd'.repeat(64);
+  const code = 'c'.repeat(43);
+  const grantId = 'g'.repeat(43);
+  const launchUrl = 'https://artifacts.example/v1/projects/' + projectId + '/artifact-launch?code=' + code;
+  const previewLaunch = 'https://artifacts.example/v1/projects/' + projectId + '/preview-launch?code=' + code;
+  const cleanUrl = 'https://artifacts.example/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/index.html';
+  const logged = [
+    redactArtifactLoggedRequest({
+      url: launchUrl,
+      cookie: '__Host-nyaninja_artifact=' + grantId,
+      body: 'code=' + code
+    }),
+    redactArtifactLoggedRequest({
+      url: previewLaunch,
+      cookie: '__Host-nyaninja_preview=' + grantId,
+      body: 'code=' + code
+    }),
+    redactArtifactObservationUrl(launchUrl),
+    redactArtifactObservationUrl(cleanUrl + '?code=' + code)
+  ];
+  const summary = summarizeBuildArtifactBrowserRun({
+    status: 'completed',
+    result: {
+      type: 'build_artifact_browser_run',
+      inspection: {
+        url: launchUrl,
+        readyState: 'complete', pageErrors: [], consoleErrors: [],
+        resourceErrors: [cleanUrl + '?grant=' + grantId],
+        failedImages: [],
+        assetResources: [cleanUrl]
+      },
+      screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: 'aGVsbG8=' }
+    }
+  }, digest);
+  const serialized = JSON.stringify({ logged, summary });
+  assert.equal(serialized.includes(code), false);
+  assert.equal(serialized.includes(grantId), false);
+  assert.equal(logged[0].cookiePresent, true);
+  assert.deepEqual(logged[0].cookieNames, ['__Host-nyaninja_artifact']);
+  assert.equal(Object.hasOwn(logged[0], 'cookie'), false);
+  assert.equal(redactArtifactObservationUrl(launchUrl),
+    'https://artifacts.example/v1/projects/' + projectId + '/artifact-launch');
+});
+
 test('repair diagnostic observation keeps the redacted Browser Run URL', () => {
   const digest = 'd'.repeat(64);
   const projectId = 'a'.repeat(32);
@@ -141,10 +187,11 @@ test('nested dist HTML entrypoints resolve to their own signed artifact preview'
       { path: 'dist/assets/app.js' },
       { path: 'dist/client/index.html' }
     ] },
-    capability: { token, expiresAt: 1_900_000 }
+    capability: { token, expiresAt: 1_900_000, artifactOrigin: 'https://artifacts.example.test' }
   });
   assert.equal(preview.entrypoint, 'dist/client/index.html');
-  assert.ok(preview.url.endsWith('/v1/projects/website-project/artifacts/' + digest + '/' + token + '/dist/client/index.html'));
+  assert.equal(preview.url, 'https://artifacts.example.test/v1/projects/website-project/artifacts/' + digest + '/dist/client/index.html');
+  assert.equal(preview.url.includes(token), false);
   const event = buildPlayableArtifactEvent({
     artifactDigest: digest,
     artifactManifest: { artifactDigest: digest },
@@ -156,7 +203,7 @@ test('nested dist HTML entrypoints resolve to their own signed artifact preview'
 
 test('ambiguous or unsafe artifact entrypoints never choose a preview', () => {
   const digest = 'd'.repeat(64);
-  const base = { projectId: 'website-project', capability: { token: 'capability.' + 's'.repeat(43), expiresAt: 1_900_000 } };
+  const base = { projectId: 'website-project', capability: { token: 'capability.' + 's'.repeat(43), expiresAt: 1_900_000, artifactOrigin: 'https://artifacts.example.test' } };
   assert.equal(resolveBuildHtmlEntrypoint({ files: [{ path: 'dist/index.html' }, { path: 'build/index.html' }] }), null);
   assert.equal(buildArtifactPreviewUrl('https://studio.example.test', { ...base, manifest: { artifactDigest: digest, files: [
     { path: 'dist/index.html' }, { path: 'build/index.html' }

@@ -115,3 +115,13 @@ test('chat delivery text stays the same for live SSE and a later Studio restore'
   assert.match(salvaged, /Utdragen är citerade sidtexter, inte en färdig analys/);
   assert.doesNotMatch(salvaged, /verifierad sanning|completed successfully/i);
 });
+
+test('budget pause reports the gap for this reservation only and avoids a blind retry', () => {
+  const pause = budgetDetails => composeChatDeliveryAnswer({ status: 'blocked', reason: 'COST_CEILING_EXCEEDED', budgetDetails });
+  const result = pause({ remainingMicroUsd: 593800, requestedMicroUsd: 651800 });
+  assert.match(result, /saknades 0\.0580 USD för just den reservationen/);
+  assert.match(result, /mindre delmål/);
+  assert.doesNotMatch(result, /Fortsätt samma uppdrag om du vill/);
+  assert.doesNotMatch(pause({ requestedMicroUsd: 651800 }), /saknades/);
+  assert.match(pause({ remainingMicroUsd: 100, requestedMicroUsd: 101 }), /0\.000001 USD/);
+});

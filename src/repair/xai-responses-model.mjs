@@ -24,15 +24,40 @@ function streamFailure(event) {
   }
   return error;
 }
-async function readResponseStream(response, onEvent, signal = null) {
+async function readResponseStream(response, onEvent, signal, onTerminalFailure) {
+  function checkFailure(event) {
+    if (event?.type === 'error') throw streamFailure(event);
+    if (event?.type !== 'response.failed' && event?.type !== 'response.incomplete') return;
+    // Only the terminal response can attest cost. Never use a progress frame.
+    onTerminalFailure(event.response?.usage ?? event.usage);
+    if (event.type === 'response.failed') throw streamFailure(event);
+    const error = new Error('XAI_RESPONSE_INCOMPLETE');
+    error.code = 'XAI_RESPONSE_INCOMPLETE';
+    error.retryable = false;
+    throw error;
+  }
   if (!response.body?.getReader) throw new Error('XAI_STREAM_BODY_MISSING');
   const reader = response.body.getReader(), decoder = new TextDecoder();
+  // Cancellation resolves pending reads even when the underlying transport
+  // never acknowledges shutdown. Settlement must not wait on that transport.
+  let cancelled = false;
+  function cancelReader(reason) {
+    if (cancelled) return;
+    cancelled = true;
+    try { void Promise.resolve(reader.cancel(reason)).catch(() => {}); } catch {}
+  }
+  const abortReader = () => cancelReader(signal.reason);
+  signal?.addEventListener('abort', abortReader, { once: true });
   let buffer = '', finalResponse = null, reasoningAnnounced = false;
   const stats = { frames: 0, firstFrameMs: null, firstTextDeltaMs: null, types: {} }, startedAt = Date.now();
   try {
-    while (true) {
+    signal?.throwIfAborted();
+    stream: while (true) {
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done) {
+        signal?.throwIfAborted();
+        break;
+      }
       buffer += decoder.decode(value, { stream: true });
       const frames = buffer.split(/\r?\n\r?\n/); buffer = frames.pop() ?? '';
       for (const frame of frames) {
@@ -51,25 +76,30 @@ async function readResponseStream(response, onEvent, signal = null) {
           reasoningAnnounced = true;
           onEvent?.({ type: 'model_progress', phase: 'reasoning' });
         }
-        else if (event.type === 'response.completed') finalResponse = event.response ?? event;
-        else if (event.type === 'response.incomplete') {
-          const error = new Error('XAI_RESPONSE_INCOMPLETE'); error.code = 'XAI_RESPONSE_INCOMPLETE'; error.retryable = false; throw error;
-        }
-        else if (event.type === 'response.failed' || event.type === 'error') throw streamFailure(event);
+        else if (event.type === 'response.completed') {
+          finalResponse = event.response ?? event;
+          // Completion is authoritative even when the transport never closes cleanly.
+          cancelReader();
+          break stream;
+        } else checkFailure(event);
       }
     }
     buffer += decoder.decode();
-    if (buffer.trim()) {
+    if (!finalResponse && buffer.trim()) {
       const event = parseSseFrame(buffer);
+      checkFailure(event);
       if (event?.type === 'response.completed') finalResponse = event.response ?? event;
     }
   } catch (error) {
-    try { await reader.cancel(error); } catch {}
+    cancelReader(error);
     if (signal?.aborted || (typeof error?.code === 'string' && error.code.startsWith('XAI_'))) throw error;
     const normalized = new Error('XAI_NETWORK_ERROR');
     normalized.code = 'XAI_NETWORK_ERROR'; normalized.retryable = false;
     throw normalized;
-  } finally { reader.releaseLock(); }
+  } finally {
+    signal?.removeEventListener('abort', abortReader);
+    reader.releaseLock();
+  }
   if (!finalResponse) {
     const error = new Error('XAI_RESPONSE_INCOMPLETE');
     error.code = 'XAI_RESPONSE_INCOMPLETE';
@@ -291,13 +321,16 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
       try { extended = await costBudget.extendForOwnerRun(); } catch { extended = null; }
       if (extended?.raised === true) attempt = await tryReserve();
     }
-    if (attempt.reservation?.reserved !== true) {
+    if (attempt.reservation?.reserved !== true || attempt.reservation?.duplicate === true) {
       const error = new Error('COST_CEILING_EXCEEDED');
       error.code = 'COST_CEILING_EXCEEDED';
       error.budget = attempt.reservation?.budget ?? null;
       error.requestedMicroUsd = attempt.amountMicroUsd;
       error.reservationReason = attempt.reservation?.reason ?? null;
       error.inputBytes = inputBytes;
+      error.minimumMicroUsd = estimate(64);
+      error.inputOnlyMicroUsd = estimate(0);
+      error.requestModel = requestModel;
       error.toolCount = tools.length;
       throw error;
     }
@@ -324,7 +357,18 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
       const remainingMicroUsd = await costBudget.remaining();
       if (!Number.isSafeInteger(remainingMicroUsd) || remainingMicroUsd < 0) return null;
       const { estimate } = reservationEstimate(messages, tools, model);
-      return { remainingMicroUsd, minimumMicroUsd: estimate(64), fullMicroUsd: estimate(maxOutputTokens) };
+      const minimumMicroUsd = estimate(64);
+      let affordableOutputTokens = 0;
+      if (minimumMicroUsd <= remainingMicroUsd) {
+        let low = 64, high = maxOutputTokens;
+        while (low < high) {
+          const mid = Math.ceil((low + high) / 2);
+          if (estimate(mid) <= remainingMicroUsd) low = mid;
+          else high = mid - 1;
+        }
+        affordableOutputTokens = low;
+      }
+      return { remainingMicroUsd, minimumMicroUsd, fullMicroUsd: estimate(maxOutputTokens), inputOnlyMicroUsd: estimate(0), affordableOutputTokens };
     },
     async complete({ runId, messages, tools = [], signal, onEvent } = {}) {
       const definitions = responseTools(tools);
@@ -386,6 +430,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
             await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'unknown');
             throw cause;
           }
+          await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'unknown');
           const error = new Error('XAI_NETWORK_ERROR');
           error.code = 'XAI_NETWORK_ERROR';
           error.retryable = false;
@@ -449,6 +494,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
           await settleRejected(reservationId, payload);
           throw providerError(response, payload);
         } else {
+          await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'unknown');
           throw providerError(response, payload);
         }
       }
@@ -457,24 +503,33 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         // Apply the same explicit rejection accounting after the effort fallback.
         if (response.status >= 400 && response.status < 500 && response.status !== 408) {
           await settleRejected(reservationId, payload);
+        } else {
+          await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'unknown');
         }
         throw providerError(response, payload);
       }
-      let result;
+      let result, terminalCost;
       try {
-        result = await readResponseStream(response, onEvent, signal);
+        result = await readResponseStream(response, onEvent, signal, usage => {
+          const measured = modelCallCost({ model: requestModel, usage });
+          if (measured.costSource === 'provider') terminalCost = Math.round(measured.costUsd * 1_000_000);
+        });
       } catch (error) {
-        if (signal?.aborted) {
+        if (Number.isSafeInteger(terminalCost) && terminalCost >= 0) {
+          await settleCall(reservationId, terminalCost, 'provider', 'failed');
+        } else {
           await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'unknown');
         }
         throw error;
       }
       const baseTelemetry = modelTelemetry(result, requestModel);
-      const actualMicroUsd = baseTelemetry.costUsd == null
+      const missingUsage = baseTelemetry.costUsd == null;
+      const actualMicroUsd = missingUsage
         ? reservedMicroUsd : Math.max(0, Math.round(baseTelemetry.costUsd * 1_000_000));
-      const costSource = baseTelemetry.costSource === 'provider' ? 'provider'
+      const costSource = missingUsage ? 'conservative_estimate'
+        : baseTelemetry.costSource === 'provider' ? 'provider'
         : baseTelemetry.costSource === 'estimate' ? 'estimate' : 'conservative_estimate';
-      await settleCall(reservationId, actualMicroUsd, costSource);
+      await settleCall(reservationId, actualMicroUsd, costSource, missingUsage ? 'unknown' : 'completed');
       const calls = (result.output ?? []).filter(item => item.type === 'function_call').map(item => {
         let args;
         try { args = JSON.parse(item.arguments ?? '{}'); } catch { throw new Error('XAI_FUNCTION_ARGUMENTS_INVALID'); }
