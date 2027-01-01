@@ -81,7 +81,7 @@ test('engine manifest import stores a Blender GLB with DNA and Studio chatAsset'
         { op: 'export_glb', args: { path: 'assets/application/export.glb' } }
       ]
     });
-    assert.equal(constructed.status, 'ok');
+    assert.equal(constructed.status, 'ok', JSON.stringify(constructed).slice(0, 12000));
     assert.equal(constructed.packaged.status, 'packaged');
 
     const memory = memoryCoordinator();
