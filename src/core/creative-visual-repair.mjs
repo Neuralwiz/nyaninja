@@ -157,9 +157,18 @@ function jointTranslationRegion(object, parents, observation) {
     contactVerified: false };
 }
 
+export function repairDefectIdentity(defect) {
+  if (!/^[a-f0-9]{64}$/.test(defect?.sceneDigest ?? '') ||
+      !Number.isSafeInteger(defect.workspaceRevision) || defect.workspaceRevision < 0) return null;
+  return JSON.stringify([defect.kind, defect.object ?? null, defect.parent ?? null,
+    defect.bone ?? null, defect.view ?? null, defect.sceneDigest, defect.workspaceRevision,
+    defect.meshIdentity ?? null, defect.parentMeshIdentity ?? null, defect.renderSha256 ?? null]);
+}
+
 export function proposeTargetedRepairs({ grounded = null, observation = null } = {}) {
   const defects = Array.isArray(grounded?.defects) ? grounded.defects : [];
   const operations = [];
+  const operationBindings = [];
   const investigations = [];
   const used = new Set();
   // All connection constraints on a child share the same starting geometry.
@@ -185,6 +194,7 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
       const correction = measuredConnectionMove(defect, observation);
       if (correction) {
         operations.push(correction);
+        operationBindings.push(Object.freeze({ defectIdentity: repairDefectIdentity(defect), operation: correction }));
         continue;
       }
     }
@@ -208,6 +218,7 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
     regenerateEntireAsset: false,
     preserveUnaffected: true,
     operations: Object.freeze(operations.slice(0, 8)),
+    operationBindings: Object.freeze(operationBindings.slice(0, 8)),
     investigations: Object.freeze(investigations.slice(0, 8)),
     visualQuality: 'not_run',
     independentVerification: 'not_run'
