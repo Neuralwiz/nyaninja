@@ -4133,9 +4133,16 @@ def refine_local(obj, tolerance, max_vertices, max_regions=4, center=None, radiu
     if not outside_preserved:
         raise ValueError("BLENDER_REFINEMENT_PRESERVATION_FAILED")
     longest_after = 0.0
+    longest_scoped_after = 0.0
+    insufficient_after = 0
+    after_scope = region_weights(after_world, center, radius) > 0 if scoped else np.ones(len(after_world), dtype=bool)
     for edge in obj.data.edges:
         left, right = edge.vertices
-        longest_after = max(longest_after, float(np.linalg.norm(after_world[left] - after_world[right])))
+        length = float(np.linalg.norm(after_world[left] - after_world[right]))
+        longest_after = max(longest_after, length)
+        if after_scope[left] and after_scope[right]:
+            longest_scoped_after = max(longest_scoped_after, length)
+            insufficient_after += int(length > tolerance)
     report = {
         "name": obj.name,
         "verticesBefore": vertices_before,
@@ -4156,6 +4163,8 @@ def refine_local(obj, tolerance, max_vertices, max_regions=4, center=None, radiu
             "precision": "edge length above tolerance",
             "vertices": vertices_after,
             "longestEdgeAfter": round(longest_after, 6),
+            "longestScopedEdgeAfter": round(longest_scoped_after, 6),
+            "insufficientScopedEdgesAfter": insufficient_after,
             "visualQuality": "not_run"
         }
     }
