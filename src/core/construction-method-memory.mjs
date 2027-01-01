@@ -634,7 +634,8 @@ export async function ingestVerifiedConstructionCases(library, rows, { environme
   }
   let stored = 0;
   for (const [methodId, cases] of grouped) {
-    const histories = library.list().filter(item => item.methodId === methodId && item.environmentDigest === environmentDigest && item.version === '1.0.0' && item.technique === cases[0].technique && digestValue(identityBody(item)) === item.identity && digestValue(evidenceBody(item)) === item.evidenceDigest);
+    const now = Date.now();
+    const histories = library.list().filter(item => Number.isFinite(Date.parse(item.storedAt)) && Date.parse(item.storedAt) <= now && now - Date.parse(item.storedAt) <= CONSTRUCTION_METHOD_MAX_AGE_MS && item.methodId === methodId && item.environmentDigest === environmentDigest && item.version === '1.0.0' && item.technique === cases[0].technique && digestValue(identityBody(item)) === item.identity && digestValue(evidenceBody(item)) === item.evidenceDigest);
     const existing = histories.slice().sort((a,b) => Date.parse(b.storedAt) - Date.parse(a.storedAt))[0];
     const merged = [];
     const seen = new Set();
