@@ -218,3 +218,31 @@ test('region-scoped refinement does not subdivide edges outside the caller spher
     assert.ok(result.after > 6, JSON.stringify(result));
   });
 });
+
+
+test('failed local refinement restores the original shared mesh', { skip: !blenderAvailable }, async () => {
+  await withRunner(async runner => {
+    const source = [
+      'import blender_geom_lib as geom',
+      'obj = geom.build_mesh("Sheet", [[0,0,0],[1,0,0],[0,1,0]], [[0,1,2]])',
+      'original = obj.data',
+      'other = bpy.data.objects.new("Shared", original)',
+      'bpy.context.scene.collection.objects.link(other)',
+      'before = [tuple(v.co) for v in original.vertices]',
+      'check = geom._outside_vertices_preserved',
+      'geom._outside_vertices_preserved = lambda *args: False',
+      'failed = False',
+      'try:',
+      '    geom.refine_local(obj, 0.1, 100)',
+      'except ValueError as exc:',
+      '    failed = str(exc) == "BLENDER_REFINEMENT_PRESERVATION_FAILED"',
+      'finally:',
+      '    geom._outside_vertices_preserved = check',
+      'result = {"failed": failed, "originalRestored": obj.data == original, "sharedRestored": other.data == original, "coordinatesPreserved": before == [tuple(v.co) for v in original.vertices]}'
+    ].join('\\n');
+    const ran = await runner.run({ schema: 'nyaninja/blender-bridge-request/v1', resetScene: true,
+      operations: [{ op: 'run_isolated_script', args: { path: 'assets/application/scripts/rollback.py', source } }] });
+    assert.equal(ran.status, 'ok', JSON.stringify(ran).slice(0, 600));
+    assert.deepEqual(receipt(ran, 'run_isolated_script').result, { failed: true, originalRestored: true, sharedRestored: true, coordinatesPreserved: true });
+  });
+});
