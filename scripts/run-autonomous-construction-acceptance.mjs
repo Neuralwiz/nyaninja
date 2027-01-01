@@ -115,20 +115,20 @@ async function runBrief(id, brief) {
   const compiledOps = (compiled.batches ?? [compiled.operations]).flat();
   if (!compiledOps.some(item => item.op === 'build_skeleton')) throw new Error('SKELETON_OPERATOR_MISSING');
 
-  const constructed = await tools.application_invoke.execute({
-    applicationId: 'blender',
-    resetScene: true,
-    operations: [
-      { op: 'reset_scene', args: {} },
-      { op: 'add_primitive', args: { kind: 'cylinder', name: 'Body', location: [0, 0, 0.8], scale: [0.28, 0.28, 0.8] } },
-      { op: 'add_primitive', args: { kind: 'ico_sphere', name: 'Crown', location: [0, 0, 1.7], scale: [0.62, 0.62, 0.48] } },
-      { op: 'add_material', args: { name: 'Surface', object: 'Body', color: [0.4, 0.32, 0.24], roughness: 0.6 } },
-      { op: 'add_camera', args: { name: 'Camera', location: [3.4, -3.4, 2.0], lookAt: [0, 0, 0.9] } },
-      { op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [2.8, -2.2, 3.2], energy: 1200 } },
-      { op: 'export_glb', args: { path: 'assets/application/export.glb' } }
-    ]
-  });
-  if (constructed.status !== 'ok') throw new Error('CONSTRUCT_FAILED:' + JSON.stringify(constructed).slice(0, 800));
+  // Exercise compiler output explicitly in this offline benchmark only.
+  // Production still requires the Operator to author its own operations.
+  async function construct() {
+    let result;
+    for (const [index, operations] of (compiled.batches ?? [compiled.operations]).entries()) {
+      result = await tools.application_invoke.execute({
+        applicationId: 'blender', resetScene: index === 0, operations,
+        ...(index ? { expectedSceneDigest: result.applicationState.sceneDigest } : {})
+      });
+      if (result.status !== 'ok') throw new Error('CONSTRUCT_FAILED:' + JSON.stringify(result).slice(0, 800));
+    }
+    return result;
+  }
+  const constructed = await construct();
 
   const observed = await tools.application_observe.execute({});
   const visual = await tools.application_visual_observe.execute({
@@ -139,7 +139,6 @@ async function runBrief(id, brief) {
   }
 
   const beforeDefects = visual.visual?.defects ?? [];
-  const beforeHero = (visual.renders ?? []).find(item => item.view === 'hero') ?? null;
   const repairOps = (visual.repair?.operations ?? [])
     .filter(item => item?.op && item.op !== 'unify_manifold' && item.op !== 'transform' && item.op !== 'add_curve')
     .slice(0, 4);
@@ -171,11 +170,7 @@ async function runBrief(id, brief) {
         && unexpected.length === 0
         && (comparison.facetScoreDelta ?? 0) <= 0.02;
       if (!keptRepair) {
-        await tools.application_invoke.execute({
-          applicationId: 'blender',
-          resetScene: true,
-          operations: compiledOps
-        });
+        await construct();
         afterVisual = visual;
       }
     }
@@ -197,7 +192,9 @@ async function runBrief(id, brief) {
   const blendPath = path.join(workspace, 'assets/application/scene.blend');
   const glbBytes = await readFile(glbPath);
   const blendBytes = await readFile(blendPath);
-  const doctor = inspectChatAssetGlb(glbBytes);
+  // This benchmark checks construction exports. Requested motion is verified separately.
+  const doctor = inspectChatAssetGlb(glbBytes, { profile: 'generic' });
+  if (doctor.status !== 'passed') throw new Error('GLB_VALIDATION_FAILED:' + doctor.errors.join(','));
   const measured = await tools.application_observe.execute({});
   const motion = exported.receipts?.find(item => item.op === 'sample_motion')?.output
     ?? measured.observation?.motionMeasurement
@@ -224,7 +221,9 @@ async function runBrief(id, brief) {
     throw new Error('STRUCTURE_VERIFICATION_FAILED:' + id + ':' + JSON.stringify({
       status: verification.status,
       missing: verification.missing,
-      failedRelations: verification.failedRelations
+      reason: verification.reason,
+      unsatisfied: verification.unsatisfied,
+      unchecked: verification.unchecked
     }).slice(0, 800));
   }
 
@@ -273,7 +272,10 @@ async function runBrief(id, brief) {
 
 await mkdir(artifactDir, { recursive: true });
 const results = [];
-for (const [id, brief] of [['walking-tree', TREE], ['mechanical-gantry', GANTRY], ['gothic-vault', GOTHIC]]) {
+const custom = process.env.NYANINJA_CONSTRUCTION_BRIEF?.trim();
+const cases = custom ? [['custom', custom]]
+  : [['walking-tree', TREE], ['mechanical-gantry', GANTRY], ['gothic-vault', GOTHIC]];
+for (const [id, brief] of cases) {
   results.push(await runBrief(id, brief));
 }
 const summary = {
@@ -284,6 +286,7 @@ const summary = {
   results: results.map(item => ({
     id: item.id,
     method: item.method,
+    glbValidation: item.doctor.status,
     verification: item.verification?.status ?? 'not_run',
     glbSha256: item.glbSha256,
     blendSha256: item.blendSha256,

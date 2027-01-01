@@ -194,3 +194,12 @@ test('spatial relations use world coordinates rather than parent-local placement
   assert.equal(inverted.status, 'failed');
   assert.equal(inverted.failedRelations.includes('hull_above_shell'), true);
 });
+
+test('Swedish delivery and suspension verbs do not become required meshes', () => {
+  const request = deriveStructuralRequirements('Bygg ett fyrbent stentorn med tre hängande lyktor i kedjor. Alla fyra ben ska stå på marken och lyktorna ska hänga fritt. Leverera en 3D-modell.');
+  assert.deepEqual(request.parts.map(part => part.name).sort(), ['ben', 'kedj', 'lykt', 'stentorn']);
+  assert.equal(request.parts.find(part => part.name === 'lykt').count, 3);
+  assert.equal(request.parts.find(part => part.name === 'ben').count, 4);
+  assert.ok(request.constraints.some(row => row.kind === 'suspended' && row.subject === 'lykt' && row.via === 'kedj'));
+  assert.ok(request.constraints.some(row => row.kind === 'ground_contact' && row.subject === 'ben'));
+});
