@@ -87,7 +87,9 @@ test('pixel inspection uses alpha bounds for already transparent artwork', async
   assert.equal(result.alpha.transparentRatio, 0.75);
   assert.deepEqual(result.visibleBounds, { x: 2, y: 2, width: 4, height: 4 });
   assert.equal(result.issues.includes('MAGENTA_KEY_BACKGROUND_REMAINS'), false);
-  assert.ok(result.readability.edgeContrastScore >= 0.35);
+  assert.equal(result.readability.edgeContrastScore, null);
+  assert.equal(result.readability.edgeContrastStatus, 'not_run');
+  assert.equal(result.issues.includes('EDGE_CONTRAST_LOW'), false);
   assert.equal(result.readability.boundingBoxUtilization, 0.25);
   assert.equal(result.diagnosis.paidGeneration, false);
   assert.equal(result.diagnosis.cheapestAction, 'check_runtime_scale_camera_contrast_or_binding');
@@ -125,7 +127,7 @@ test('visual diagnosis prefers raster repair over paid regeneration', () => {
   assert.equal(diagnosis.runtimeScale, 'not_run');
 });
 
-test('pixel inspection flags chroma bleed and low edge contrast on transparent sprites', async () => {
+test('pixel inspection flags chroma bleed and measures contrast only against a declared background', async () => {
   const width = 8, height = 8;
   const bleed = new Uint8ClampedArray(width * height * 4);
   const dull = new Uint8ClampedArray(width * height * 4);
@@ -141,10 +143,39 @@ test('pixel inspection flags chroma bleed and low edge contrast on transparent s
   assert.equal(bleedResult.diagnosis.cause, 'chroma_bleed');
   assert.equal(bleedResult.diagnosis.paidGeneration, false);
   const dullResult = inspectGameAssetPixels({ width, height, data: dull });
-  assert.ok(dullResult.issues.includes('EDGE_CONTRAST_LOW'));
-  assert.equal(dullResult.diagnosis.cause, 'asset_contrast');
-  assert.equal(dullResult.diagnosis.cheapestAction, 'game_asset_process:outline');
-  assert.equal(dullResult.diagnosis.paidGeneration, false);
+  assert.equal(dullResult.readability.edgeContrastScore, null);
+  assert.equal(dullResult.issues.includes('EDGE_CONTRAST_LOW'), false);
+  assert.equal(dullResult.diagnosis.cause, 'pixels_clean');
+  const darkBackground = inspectGameAssetPixels({ width, height, data: dull }, { backgroundRgb: [0, 0, 0] });
+  const brightBackground = inspectGameAssetPixels({ width, height, data: dull }, { backgroundRgb: [255, 255, 255] });
+  assert.equal(darkBackground.readability.edgeContrastStatus, 'measured_against_supplied_background');
+  assert.ok(darkBackground.issues.includes('EDGE_CONTRAST_LOW'));
+  assert.equal(darkBackground.diagnosis.cause, 'asset_contrast');
+  assert.equal(darkBackground.diagnosis.cheapestAction, 'game_asset_process:outline');
+  assert.equal(darkBackground.diagnosis.paidGeneration, false);
+  assert.equal(brightBackground.issues.includes('EDGE_CONTRAST_LOW'), false);
+  assert.ok(brightBackground.readability.edgeContrastScore > darkBackground.readability.edgeContrastScore);
+});
+
+test('fully transparent RGB cannot alter a sprite contrast assessment', () => {
+  const width = 8, height = 8;
+  const black = new Uint8ClampedArray(width * height * 4);
+  const white = new Uint8ClampedArray(width * height * 4);
+  for (let y = 2; y < 6; y++) for (let x = 2; x < 6; x++) {
+    const i = (y * width + x) * 4;
+    for (const data of [black, white]) {
+      data[i] = 50; data[i + 1] = 50; data[i + 2] = 50; data[i + 3] = 255;
+    }
+  }
+  for (let i = 0; i < white.length; i += 4) {
+    if (white[i + 3] === 0) white[i] = white[i + 1] = white[i + 2] = 255;
+  }
+  const opts = { backgroundRgb: [0, 0, 0] };
+  const blackResult = inspectGameAssetPixels({ width, height, data: black }, opts);
+  const whiteResult = inspectGameAssetPixels({ width, height, data: white }, opts);
+  assert.equal(blackResult.readability.edgeContrastScore, whiteResult.readability.edgeContrastScore);
+  assert.equal(blackResult.issues.includes('EDGE_CONTRAST_LOW'), whiteResult.issues.includes('EDGE_CONTRAST_LOW'));
+  assert.throws(() => inspectGameAssetPixels({ width, height, data: black }, { backgroundRgb: [0, 20, 999] }), /GAME_ASSET_BACKGROUND_RGB_INVALID/);
 });
 
 test('asset inspection refuses stale hashes before reading binary content', async () => {
