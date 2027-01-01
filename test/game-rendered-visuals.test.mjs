@@ -57,6 +57,38 @@ test('uniform non-magenta frame is insufficient visual evidence', async () => {
  assert.equal(result.findings[0].issue,'FRAME_UNIFORM');
 });
 
+test('transparent RGB variation cannot masquerade as visible gameplay', async () => {
+  const hidden = solid(48, 32, [0, 0, 0, 0]);
+  for (let i = 0; i < hidden.data.length; i += 4) {
+    hidden.data[i] = (i / 4) % 253;
+    hidden.data[i + 1] = (i / 8) % 251;
+  }
+  const png = await encodePng(hidden);
+  const result = await inspectRenderedFrames([{ label: 'invisible', data: Buffer.from(png).toString('base64') }]);
+  assert.equal(result.status, 'not_run');
+  assert.equal(result.framesDecoded, 1);
+  assert.ok(result.findings.some(row => row.issue === 'FRAME_TRANSPARENT'));
+});
+
+test('uniform frame evidence includes dimensions and exact pixel color without claiming checked', async () => {
+  const png = await encodePng(solid(48, 32, [10, 20, 30, 255]));
+  const result = await inspectRenderedFrames([{ label: 'puzzle', data: Buffer.from(png).toString('base64') }]);
+  assert.equal(result.status, 'not_run');
+  assert.deepEqual(result.findings.find(row => row.issue === 'FRAME_UNIFORM'),
+    { label: 'puzzle', issue: 'FRAME_UNIFORM', width: 48, height: 32, rgba: [10, 20, 30, 255] });
+});
+
+test('a transparent frame cannot be hidden behind another valid frame', async () => {
+  const png = await encodePng(solid(48, 32, [0, 0, 0, 0]));
+  const clean = await encodePng(cleanFrame());
+  const result = await inspectRenderedFrames([
+    { label: 'scene', data: Buffer.from(clean).toString('base64') },
+    { label: 'blank', data: Buffer.from(png).toString('base64') }
+  ]);
+  assert.equal(result.status, 'not_run');
+  assert.equal(result.framesDecoded, 2);
+});
+
 test('near-uniform frame emits advisory contrast evidence without declaring failure', async () => {
  const image = solid(48,32,[20,20,20,255]); image.data.set([24,22,20,255],4);
  const png = await encodePng(image);

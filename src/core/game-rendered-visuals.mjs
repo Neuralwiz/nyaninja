@@ -42,19 +42,23 @@ export async function inspectRenderedFrames(frames = []) {
       decoded++;
       // A completely uniform decoded frame is not evidence of visible gameplay.
       const pixels = image.data;
-      let uniform = true;
+      let uniform = true, visiblePixels = 0;
       const low = [255,255,255], high = [0,0,0];
-      // One pass; preserve exact RGBA uniformity and RGB contrast independently.
+      // Invisible RGB noise cannot make a blank transparent canvas count as gameplay.
       for (let i = 0; i < pixels.length; i += 4) {
         if (pixels[i] !== pixels[0] || pixels[i+1] !== pixels[1] || pixels[i+2] !== pixels[2] || pixels[i+3] !== pixels[3]) uniform = false;
+        if (pixels[i + 3] > 24) visiblePixels++;
         for (let c = 0; c < 3; c++) {
           low[c] = Math.min(low[c], pixels[i+c]);
           high[c] = Math.max(high[c], pixels[i+c]);
         }
       }
+      const label = typeof frame.label === 'string' ? frame.label.slice(0,32) : 'frame';
       const channelRange = Math.max(...high.map((value,c) => value-low[c]));
-      if (!uniform && channelRange <= 8) findings.push({ label: typeof frame.label === 'string' ? frame.label.slice(0,32) : 'frame', issue: 'FRAME_LOW_CONTRAST', channelRange });
-      if (uniform) findings.push({ label: typeof frame.label === 'string' ? frame.label.slice(0,32) : 'frame', issue: 'FRAME_UNIFORM' });
+      if (visiblePixels === 0) findings.push({ label, issue: 'FRAME_TRANSPARENT', width: image.width, height: image.height });
+      if (!uniform && channelRange <= 8 && visiblePixels > 0) findings.push({ label, issue: 'FRAME_LOW_CONTRAST', channelRange });
+      if (uniform) findings.push({ label, issue: 'FRAME_UNIFORM',
+        width: image.width, height: image.height, rgba: Array.from(pixels.subarray(0, 4)) });
       if (coverage.ratio >= 0.08) {
         findings.push({
           label: typeof frame.label === 'string' ? frame.label.slice(0, 32) : 'frame',
@@ -71,6 +75,6 @@ export async function inspectRenderedFrames(frames = []) {
   }
   const magenta = findings.filter(row => row.issue === 'MAGENTA_KEY_VISIBLE');
   const status = magenta.length ? 'failed'
-    : decoded > 0 && decoded === selected.length && !findings.some(row => row.issue === 'FRAME_UNIFORM') ? 'checked' : 'not_run';
+    : decoded > 0 && decoded === selected.length && !findings.some(row => row.issue === 'FRAME_UNIFORM' || row.issue === 'FRAME_TRANSPARENT') ? 'checked' : 'not_run';
   return { status, framesRequested: selected.length, framesDecoded: decoded, findings: findings.slice(0, 8), magentaFrames: magenta.map(row => row.label) };
 }
