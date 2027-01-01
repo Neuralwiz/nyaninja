@@ -27,7 +27,7 @@
     "ACCESS_AUD": "1d067369c8b93831c45d5fddd331a03b62a7d891028895c7feb79eef552270c2",
     "STUDIO_PUBLIC_ORIGIN": "https://nyaninja.cryptchat.chat",
     "ARTIFACT_PUBLIC_ORIGIN": "https://artifacts.cryptchat.chat",
-    "MCP_OAUTH_ENABLED": "false"
+    "MCP_OAUTH_ENABLED": "true"
   },
   "observability": {
     "enabled": true,
