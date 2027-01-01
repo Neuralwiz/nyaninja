@@ -17,7 +17,7 @@ export function parseCandidateMetric(metric) {
   if (extra !== undefined) fail('CANDIDATE_METRIC_INVALID');
   const valid = (kind === 'topology' && a && TOPOLOGY_FIELDS.has(b)) ||
     ((kind === 'size' || kind === 'position') && a && Object.hasOwn(AXES, b)) ||
-    (kind === 'distance' && a && b) ||
+    (kind === 'distance' && a && b && a !== b) ||
     (kind === 'result' && a && b === undefined) ||
     (kind === 'structure' && a === 'unsatisfied' && b === undefined) ||
     (kind === 'visual' && a === 'defects' && b === undefined) ||
@@ -107,7 +107,7 @@ export function measureCandidate(metrics, { receipts = [], observation, geometry
     else if (kind === 'size') value = object(a)?.worldBounds?.size?.[AXES[b]];
     else if (kind === 'position') value = object(a)?.worldBounds?.center?.[AXES[b]];
     else if (kind === 'distance') {
-      value = geometry?.pairs?.find(row => row.kind === 'non_penetration' && [row.a, row.b].includes(a) && [row.a, row.b].includes(b))?.distance;
+      value = geometry?.pairs?.find(row => row.kind === 'non_penetration' && ((row.a === a && row.b === b) || (row.a === b && row.b === a)))?.distance;
     } else if (kind === 'result') value = output('run_isolated_script')?.result?.[a];
     else if (kind === 'structure') {
       value = verification && ['passed', 'failed'].includes(verification.status) &&
