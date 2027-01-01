@@ -26,7 +26,7 @@ export function authorizeOAuthMcpCall({
     return deny('MCP_PROJECT_BINDING_REQUIRED');
   }
 
-  if (!READ_TOOLS.includes(tool)) {
+  if (!isAuthorizedTool(tool, auth)) {
     return deny('MCP_TOOL_NOT_AUTHORIZED');
   }
 
@@ -37,8 +37,18 @@ export function authorizeOAuthMcpCall({
   return { authorized: true, projectId };
 }
 
-export function filterOAuthMcpTools(tools) {
+function isAuthorizedTool(name, auth) {
+  return READ_TOOLS.includes(name) ||
+    (name === 'nyaninja.computer.observe' && auth?.props?.computerObserve === true) ||
+    (name === 'nyaninja.terminal.execute' && auth?.props?.terminalExecute === true);
+}
+
+export function filterOAuthMcpTools(tools, auth) {
+  if (!Array.isArray(auth?.scope) || !auth.scope.includes(MCP_READ_SCOPE) ||
+      typeof auth.props?.projectId !== 'string' || !/^[a-f0-9]{32}$/.test(auth.props.projectId)) {
+    return [];
+  }
   return tools.filter(tool =>
-    READ_TOOLS.includes(tool.name)
+    isAuthorizedTool(tool.name, auth)
   );
 }

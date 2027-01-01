@@ -57,9 +57,44 @@ test('Tool discovery exposes only authorized read tools', () => {
   const tools = filterOAuthMcpTools([
     { name: 'nyaninja.workspace.read' },
     { name: 'nyaninja.chat' }
-  ]);
+  ], auth);
 
   assert.deepEqual(tools, [
     { name: 'nyaninja.workspace.read' }
   ]);
+});
+
+test('Tool discovery fails closed without authorization', () => {
+  const tools = [{ name: 'nyaninja.workspace.read' }];
+  assert.deepEqual(filterOAuthMcpTools(tools), []);
+  assert.deepEqual(filterOAuthMcpTools(tools, {
+    ...auth, scope: []
+  }), []);
+  assert.deepEqual(filterOAuthMcpTools(tools, {
+    ...auth, props: {}
+  }), []);
+});
+
+test('Computer observation discovery requires explicit consent', () => {
+  const tools = [{ name: 'nyaninja.computer.observe' }];
+  assert.deepEqual(filterOAuthMcpTools(tools, auth), []);
+  assert.deepEqual(filterOAuthMcpTools(tools, {
+    ...auth, props: { projectId, computerObserve: true }
+  }), tools);
+});
+
+test('Terminal execute requires explicit terminalExecute consent', () => {
+  const tools = [{ name: 'nyaninja.terminal.execute' }];
+  assert.deepEqual(filterOAuthMcpTools(tools, auth), []);
+  const withConsent = { ...auth, props: { ...auth.props, terminalExecute: true } };
+  assert.equal(authorizeOAuthMcpCall({
+    auth: withConsent, tool: 'nyaninja.terminal.execute', args: { projectId }
+  }).authorized, true);
+  assert.deepEqual(filterOAuthMcpTools(tools, withConsent), tools);
+});
+
+test('Terminal execute denied without the prop even if scope present', () => {
+  assert.equal(authorizeOAuthMcpCall({
+    auth, tool: 'nyaninja.terminal.execute', args: { projectId }
+  }).authorized, false);
 });

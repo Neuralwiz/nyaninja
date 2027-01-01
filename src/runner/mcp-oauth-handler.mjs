@@ -31,7 +31,7 @@ function describeBoundRead(tool) {
   }
   return {
     ...tool,
-    annotations: { ...tool.annotations, readOnlyHint: true },
+    annotations: { ...tool.annotations, readOnlyHint: !['nyaninja.chat', 'nyaninja.terminal.execute'].includes(tool.name) },
     inputSchema: {
       ...schema, properties,
       required: schema.required.filter(key => key !== 'projectId')
@@ -169,7 +169,7 @@ export function createOAuthMcpHandler({ dispatch }) {
 
       if (Array.isArray(payload?.result?.tools)) {
         payload.result.tools =
-          filterOAuthMcpTools(payload.result.tools).map(describeBoundRead);
+          filterOAuthMcpTools(payload.result.tools, auth).map(describeBoundRead);
       }
 
       return json(payload);

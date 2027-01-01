@@ -11,10 +11,10 @@ const MAX_TTL_MS = 2 * 60 * 60 * 1000;
 const DEFAULT_BUDGET_USD = 0.25;
 const MAX_BUDGET_USD = 1;
 export const DELEGATED_AGENT_SCOPES = Object.freeze([
-  'chat', 'mission.read', 'credits.read', 'github.read', 'workspace.read'
+  'chat', 'mission.read', 'credits.read', 'github.read', 'workspace.read', 'computer.observe', 'terminal.execute'
 ]);
 
-/** Chat tools a delegated grant may see. Write, terminal and writeback stay owner-only. */
+/** Chat tools a delegated grant may see. Terminal execution is a separate opt-in scope. */
 export function delegatedGrantChatCapabilities(grant) {
   const scopes = new Set(Array.isArray(grant?.scopes) ? grant.scopes : []);
   const capabilities = [];
@@ -120,7 +120,7 @@ export function createDelegatedAgentGrantStore({ storage, now = () => Date.now()
       if (match.revokedAt != null) return { authorized: false, reason: 'DELEGATED_AGENT_GRANT_REVOKED' };
       if (match.expiresAt <= current) return { authorized: false, reason: 'DELEGATED_AGENT_GRANT_EXPIRED' };
       if (scope && !match.scopes.includes(scope)) return { authorized: false, reason: 'DELEGATED_AGENT_SCOPE_DENIED' };
-      if (match.spentUsd >= match.budgetUsd) return { authorized: false, reason: 'DELEGATED_AGENT_BUDGET_EXCEEDED' };
+      if (!['terminal.execute', 'computer.observe', 'workspace.read', 'mission.read', 'credits.read'].includes(scope) && match.spentUsd >= match.budgetUsd) return { authorized: false, reason: 'DELEGATED_AGENT_BUDGET_EXCEEDED' };
       return { authorized: true, grant: publicGrant(match) };
     },
 
