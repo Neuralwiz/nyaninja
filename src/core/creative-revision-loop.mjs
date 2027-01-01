@@ -126,6 +126,21 @@ export function judgeCreativeRevision({
        geometryTradeoffs.baselineSceneDigest === before.sceneDigest &&
        geometryTradeoffs.selectedSceneDigest === after.sceneDigest &&
        geometryTradeoffs.selected != null);
+    // Reduced measured defects are not proof of aesthetic improvement, but
+    // neither are two failed absolute verdicts proof of a failed intervention.
+    if (geometryBound && measuredImproved &&
+        independentBefore.visualQuality === 'failed' && independentAfter.visualQuality === 'failed') {
+      return Object.freeze({
+        schema: 'nyaninja/creative-revision-judgment/v1',
+        decision: 'measured_only',
+        reason: 'MEASURED_DEFECTS_REDUCED_VISUAL_ACCEPTANCE_PENDING',
+        accepted: false,
+        status: 'needs_human',
+        independentComparisonVerified: true,
+        visualQuality: 'failed',
+        measuredDefectsAreNotVisualQuality: true
+      });
+    }
     const improved = independentAfter.visualQuality === 'passed' && independentBefore.visualQuality === 'failed' &&
       afterDefects <= beforeDefects && geometryBound;
     return Object.freeze({
