@@ -42,7 +42,15 @@ jobs:
             ${{ runner.os }}-npm-
       - name: Install project dependencies
         run: npm install --prefer-offline --no-audit --no-fund
+      - name: Install Chromium when the artifact proof is in scope
+        run: |
+          npm install --prefix "$RUNNER_TEMP/nyaninja-playwright" --no-save --no-audit --no-fund playwright@1.65.2
+          mkdir -p node_modules
+          ln -s "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright" node_modules/playwright
+          node "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright/cli.js" install --with-deps chromium
       - name: Run patch-level diff, syntax and targeted tests
+        env:
+          NYANINJA_REQUIRE_CHROMIUM: '1'
         run: |
           BASE=""
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -56,7 +64,7 @@ jobs:
     name: verify
     needs: fast
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -104,7 +112,7 @@ jobs:
           trap 'cp "$original" container/Dockerfile; rm -f "$original"' EXIT
           for attempt in 1 2 3; do
             log=$(mktemp)
-            if docker build -f container/Dockerfile container 2>&1 | tee "$log"; then
+            if docker build -t nyaninja-manifest:ci -f container/Dockerfile container 2>&1 | tee "$log"; then
               rm -f "$log"
               exit 0
             fi
@@ -133,9 +141,30 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y bubblewrap
           fi
+      - name: Install Chromium for the required artifact proof
+        run: |
+          npm install --prefix "$RUNNER_TEMP/nyaninja-playwright" --no-save --no-audit --no-fund playwright@1.65.2
+          mkdir -p node_modules
+          ln -s "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright" node_modules/playwright
+          node "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Verify real Blender manifest recovery through Operator
+        run: |
+          # Reuse the validated Laboratory when built. For narrower changes
+          # install only its Blender dependencies in a disposable image.
+          if [ "${{ steps.scope.outputs.container }}" != "true" ]; then
+            docker build -t nyaninja-manifest:ci - <<'DOCKERFILE'
+          FROM public.ecr.aws/docker/library/node:22.24.0-bookworm-slim
+          RUN apt-get update && apt-get install -y --no-install-recommends blender python3-numpy
+          DOCKERFILE
+          fi
+          docker run --rm --network none -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo \
+            -e NYANINJA_REQUIRE_BLENDER=1 -e NYANINJA_MODEL_MODE=fixture \
+            nyaninja-manifest:ci node --test test/chat-asset-tools.test.mjs
+
       - name: Run unit tests and required real-sandbox integration
         env:
           NYANINJA_REQUIRE_BWRAP: '1'
+          NYANINJA_REQUIRE_CHROMIUM: '1'
         run: npm test
 
       - name: Execute exp-001 to chg-001 through production Bubblewrap

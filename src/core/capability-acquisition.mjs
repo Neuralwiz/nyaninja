@@ -224,6 +224,9 @@ async function recordReuseOutcome(journal, { name, identity, status, decision, r
 async function registerPackageTool({
   registry, pkg, store, authorize, environmentDigest, projectId, journal = null, getReceipts = null
 }) {
+  const currentEnvironmentDigest = environmentDigest && /^[a-f0-9]{64}$/.test(environmentDigest)
+    ? environmentDigest
+    : deriveEnvironmentDigest({ isolation: 'bubblewrap' });
   if (registry.get(pkg.name)?.availability === true) return;
   if (registry.get(pkg.name)) {
     registry.setAvailability(pkg.name, true, null);
@@ -248,12 +251,17 @@ async function registerPackageTool({
       }
       const validity = assessAcquiredCapabilityValidity({
         pkg: { ...pkg, lifecycle: current.lifecycle, revocationGeneration: current.revocationGeneration },
-        currentRevocationGeneration: current.revocationGeneration
+        currentRevocationGeneration: current.revocationGeneration,
+        currentEnvironmentDigest
       });
       if (validity.applicable !== true) throw new Error(validity.reason);
       const receipts = typeof getReceipts === 'function' ? getReceipts() : (journal?.entries ?? []);
       const selection = selectEvidenceDrivenReuse({
-        problem: { requiredName: pkg.name, desiredEffects: pkg.observableEffects ?? [pkg.name] },
+        problem: {
+          requiredName: pkg.name,
+          desiredEffects: pkg.observableEffects ?? [pkg.name],
+          resourceConstraints: { environmentDigest: currentEnvironmentDigest }
+        },
         packages: [{ ...pkg, lifecycle: current.lifecycle, revocationGeneration: current.revocationGeneration }],
         receipts
       });
@@ -264,7 +272,7 @@ async function registerPackageTool({
         });
         throw new Error(selection.reason ?? 'NO_WORTHWHILE_REUSE');
       }
-      if (environmentDigest && pkg.environmentDigest !== environmentDigest) {
+      if (pkg.environmentDigest && pkg.environmentDigest !== currentEnvironmentDigest) {
         throw new Error('ENVIRONMENT_INCOMPATIBLE');
       }
       try {
@@ -485,8 +493,14 @@ export async function acquireMissionCapability({
     ...(Array.isArray(priorReceipts) ? priorReceipts : []),
     ...(Array.isArray(journal?.entries) ? journal.entries : [])
   ];
+  const currentEnvironmentDigest = environmentGenomeDigest && /^[a-f0-9]{64}$/.test(environmentGenomeDigest)
+    ? environmentGenomeDigest
+    : deriveEnvironmentDigest({ isolation: 'bubblewrap', genomeDigest: environmentGenome?.digest ?? null });
+  const reuseRequirement = currentEnvironmentDigest
+    ? { ...req, resourceConstraints: { ...(req.resourceConstraints ?? {}), environmentDigest: currentEnvironmentDigest } }
+    : req;
   const search = searchCompatibleCapabilities({
-    requiredName: req.requiredName, registry, skills, packages, requirement: req, reuseOutcomes: reuseReceipts
+    requiredName: req.requiredName, registry, skills, packages, requirement: reuseRequirement, reuseOutcomes: reuseReceipts
   });
   if (search.identified.missing !== true && search.identified.class === 'reusable') {
     if (search.identified.reuse === 'verified_package') {
@@ -500,7 +514,7 @@ export async function acquireMissionCapability({
           });
         } else {
           await registerPackageTool({
-            registry, pkg: loaded, store, authorize, environmentDigest: environmentGenomeDigest,
+            registry, pkg: loaded, store, authorize, environmentDigest: currentEnvironmentDigest,
             projectId: resolvedProjectId, journal,
             getReceipts: () => [...reuseReceipts, ...(journal?.entries ?? [])]
           });

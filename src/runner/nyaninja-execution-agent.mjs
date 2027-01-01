@@ -519,9 +519,11 @@ export class NyaNinjaExecutionAgent extends Agent {
       if (reportRestore) lifecycle.reported = true;
       const cached = await this.ctx.storage.get(TOOLCHAIN_CACHE_KEY);
       const instanceForReuse = await this.readContainerInstance();
+      const requiredToolchain = ["node", "npm", "python3", "numpy", "git", "ffmpeg", "blender", "mujoco", "mujocoPython", "godot", "blenderPython", "blenderNumpy"];
       const reuseToolchain = !reportRestore &&
         cached?.schema === TOOLCHAIN_CACHE_SCHEMA &&
         Array.isArray(cached.toolchain) && cached.toolchain.length > 0 && cached.toolchain.length <= 12 &&
+        requiredToolchain.every(name => cached.toolchain.some(tool => tool?.name === name)) &&
         (!cached.containerInstanceId || cached.containerInstanceId === instanceForReuse?.instanceId);
       await this.flushContainerSnapshot();
       const observed = JSON.parse(await runPython(container, COMPUTER_OBSERVE_SCRIPT, reuseToolchain ? { toolchain: cached.toolchain } : {}));
@@ -578,8 +580,11 @@ export class NyaNinjaExecutionAgent extends Agent {
       const body = {
         schema: observed.schema,
         cpuSlots: observed.cpuSlots,
+        cpuQuota: typeof observed.cpuQuota === "string" ? observed.cpuQuota.slice(0, 40) : null,
         activeCpuProcesses: observed.activeCpuProcesses,
         availableMemoryBytes: observed.availableMemoryBytes,
+        memoryLimitBytes: Number.isSafeInteger(observed.memoryLimitBytes) ? observed.memoryLimitBytes : null,
+        memoryCurrentBytes: Number.isSafeInteger(observed.memoryCurrentBytes) ? observed.memoryCurrentBytes : null,
         memoryPerTaskBytes: observed.memoryPerTaskBytes,
         runnerSlots: observed.runnerSlots,
         activeRunnerJobs: observed.activeRunnerJobs,

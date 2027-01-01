@@ -230,16 +230,22 @@ export function selectEvidenceDrivenReuse({
   const rejected = [];
   const eligiblePackages = [];
   for (const pkg of Array.isArray(packages) ? packages : []) {
+    const currentEnvironmentDigest = problem?.resourceConstraints?.environmentDigest ?? null;
     const validity = assessAcquiredCapabilityValidity({
       pkg,
       environmentGenome,
       previousGenome,
+      currentEnvironmentDigest,
       cognitiveDelta,
       negativeKnowledge,
       currentRevocationGeneration
     });
-    if (pkg?.environmentDigest && problem?.resourceConstraints?.environmentDigest &&
-        pkg.environmentDigest !== problem.resourceConstraints.environmentDigest) {
+    if (pkg?.environmentDigest && !currentEnvironmentDigest && !environmentGenome) {
+      rejected.push(reject(pkg, 'ENVIRONMENT_IDENTITY_MISSING'));
+      continue;
+    }
+    if (pkg?.environmentDigest && currentEnvironmentDigest &&
+        pkg.environmentDigest !== currentEnvironmentDigest) {
       rejected.push(reject(pkg, 'ENVIRONMENT_INCOMPATIBLE'));
       continue;
     }

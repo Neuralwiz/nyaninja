@@ -3,10 +3,12 @@
  * The model chooses when to create, revise or bind. Doctor, hash binding and
  * gameplay not_run stay executable inside the existing produce/bind path.
  */
+import { bindGodotModel } from './godot-model-binding.mjs';
 import { produceChatAsset, chatAssetFocusFromInventory } from './chat-asset-produce.mjs';
 
 import { createHash } from 'node:crypto';
 import { inspectChatAssetGlb } from './chat-asset-doctor.mjs';
+import { repairDegenerateGlb } from './chat-asset-topology-repair.mjs';
 import { inspectMotion } from '../asset3d/motion-inspector.mjs';
 import { bindStoredGlbDna, boundMotionSummary } from '../asset3d/stored-glb-dna.mjs';
 import { compactConstructionCapabilityNote, normalizeCompileGraphArguments, voxelBudgetSuggestion } from '../asset3d/asset-graph-repair.mjs';
@@ -119,7 +121,7 @@ function toolResult(produced) {
 }
 
 export function createChatAssetTools({
-  projectCoordinator, projectId, ownerGoal = '', bucket, emit, getMissionRunFence, renderStoredGlbPreview = null
+  projectCoordinator, projectId, ownerGoal = '', bucket, emit, getMissionRunFence, beforeGodotBind, renderStoredGlbPreview = null
 } = {}) {
   if (typeof projectId !== 'string' || !projectId ||
       typeof projectCoordinator?.listProjectAssets !== 'function' ||
@@ -127,9 +129,18 @@ export function createChatAssetTools({
     fail('CHAT_ASSET_ADAPTERS_REQUIRED');
   }
 
-  const run = async ({ brief, action, project = null }) => {
+  const run = async ({ brief, action, project = null, candidateId, candidateSha256 }) => {
     const assets = await projectCoordinator.listProjectAssets({ projectId });
     const files = action === 'use' ? await readWorkspaceFiles(projectCoordinator) : [];
+    if (action === 'use' && (candidateId !== undefined || candidateSha256 !== undefined ||
+        files.some(file => file.path === 'project.godot'))) {
+      const result = await bindGodotModel({ projectId, project, files, assets, candidateId, candidateSha256,
+        coordinator: projectCoordinator, getMissionRunFence, beforeGodotBind,
+        readBytes: readProjectAssetBytes(projectCoordinator, projectId, bucket) });
+      if (result.bind && result.mutation) emit?.({ type: 'chat.asset_bound', assetId: candidateId,
+        sha256: candidateSha256, doctor: result.chatAsset.doctor, gameObjectId: result.bind.gameObjectId });
+      return result;
+    }
     const produced = await produceChatAsset({
       message: brief,
       action,
@@ -264,8 +275,13 @@ export function createChatAssetTools({
           motion: boundMotionSummary(bound.motion),
           visualQuality: 'not_run'
         });
+        let godotBinding;
         if (typeof projectCoordinator.writeWorkspaceFile === 'function') {
           const files = await readWorkspaceFiles(projectCoordinator);
+          if (files.some(file => file.path === 'project.godot')) {
+            godotBinding = { tool: 'chat_asset_bind', candidateId: assetId, candidateSha256: sha256,
+              instruction: 'If this model belongs in the game, supply these identifiers and a brief to create its PackedScene.' };
+          }
           const writeSidecar = async (sidecarPath, content) => {
             const existing = files.find(file => file.path === sidecarPath || file.path === '/workspace/' + sidecarPath);
             const contentSha = createHash('sha256').update(content).digest('hex');
@@ -310,6 +326,7 @@ export function createChatAssetTools({
         if (typeof emit === 'function') emit({ type: 'chat.asset_ready', assetId, sha256, doctor: report.status, visualQuality: 'not_run', generationProof });
         return { status: 'candidate_stored', assetId, path, sha256, baselineId: baselineId ?? null,
           chatAsset, continueMission: true, ...sourceEvidence, structuralEvidence: report,
+          ...(godotBinding ? { godotBinding } : {}),
           assetDna: bound.dna, assetRevision: bound.revision, dnaPath,
           motionEvidence: bound.motion, formatVerification: bound.format,
           independentVerification: bound.independentVerification,
@@ -484,7 +501,24 @@ export function createChatAssetTools({
         }
         const storedGraph = await projectCoordinator.readWorkspaceFile({ path: graphPath, offset: 0, maxChars: 1 });
         if (storedGraph?.sha256 !== graphSha256) fail('CHAT_ASSET_GRAPH_HASH_MISMATCH');
-        const stored = await storeCandidate({ bytes: candidate.bytes, baselineId, candidateName: graph.name,
+        let candidateBytes = candidate.bytes;
+        const compiledDoctor = inspectChatAssetGlb(candidateBytes, { profile: 'generic' });
+        if (compiledDoctor.errors?.includes('TOPOLOGY_DEGENERATE')) {
+          const repaired = repairDegenerateGlb(candidateBytes);
+          if (repaired.repaired) candidateBytes = repaired.bytes;
+          else {
+            return {
+              status: 'failed',
+              reason: 'TOPOLOGY_DEGENERATE',
+              continueMission: true,
+              structuralEvidence: compiledDoctor,
+              preservedBaselineId: baselineId ?? null,
+              diagnostic: 'Compiled mesh contains degenerate triangles (' + repaired.removed + '). The previous stored asset was left unchanged. Repair the graph or switch construction method.',
+              next: 'Do not replace the last valid scene. Repair the indexed geometry or use another authorized construction path.'
+            };
+          }
+        }
+        const stored = await storeCandidate({ bytes: candidateBytes, baselineId, candidateName: graph.name,
           sourceEvidence: { graphPath, graphSha256, motionEvidence: { ...motion, glbSha256: candidate.revision.glbSha256 } },
           generationProof: 'compiled' });
         return repairs.length ? { ...stored, graphRepairs: repairs, provisionalFidelity: repairs.some(item => item.provisionalFidelity === true) } : stored;
@@ -1335,16 +1369,30 @@ export function createChatAssetTools({
         expectedAssetSha256: { type: 'string', minLength: 64, maxLength: 64 },
         requirements: { type: 'array', minItems: 1, maxItems: 24, items: { type: 'string', minLength: 1, maxLength: 500 } },
         observations: { type: 'array', maxItems: 24, items: { type: 'string', minLength: 1, maxLength: 500 } },
-        nextChanges: { type: 'array', minItems: 1, maxItems: 24, items: { type: 'string', minLength: 1, maxLength: 500 } }
+        nextChanges: { type: 'array', minItems: 1, maxItems: 24, items: { type: 'string', minLength: 1, maxLength: 500 } },
+        constructionTarget: { type: 'object', additionalProperties: false, properties: {
+          assetId: { type: 'string', minLength: 1, maxLength: 64 },
+          sha256: { type: 'string', minLength: 64, maxLength: 64 },
+          gameObjectId: { type: ['string', 'null'], maxLength: 64 },
+          status: { type: 'string', minLength: 1, maxLength: 80 },
+          artifactDigest: { type: ['string', 'null'], minLength: 64, maxLength: 64 }
+        } }
       }, required: ['assetId','expectedAssetSha256','requirements','observations','nextChanges'], additionalProperties: false },
-      execute: async ({ assetId, expectedAssetSha256, requirements, observations, nextChanges }) => {
+      execute: async ({ assetId, expectedAssetSha256, requirements, observations, nextChanges, constructionTarget = null }) => {
         for (const [items,min] of [[requirements,1],[observations,0],[nextChanges,1]]) {
           if (!Array.isArray(items) || items.length < min || items.length > 24 || items.some(x => typeof x !== 'string' || !x.trim() || x.length > 500)) fail('REVISION_BRIEF_INVALID');
         }
         const asset = await projectCoordinator.getProjectAsset({ projectId, assetId });
         const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
         if (!asset || asset.contentType !== 'model/gltf-binary' || !read || asset.sha256 !== expectedAssetSha256 || createHash('sha256').update(await read(asset)).digest('hex') !== expectedAssetSha256) fail('REVISION_BRIEF_BASELINE_MISMATCH');
-        const brief = { schema: 'nyaninja-revision-brief/v1', projectId, assetId, baselineSha256: expectedAssetSha256, requirements, observations, nextChanges, assessment: 'operator_authored', improvement: 'not_verified' };
+        const recorded = constructionTarget && constructionTarget.assetId === assetId && constructionTarget.sha256 === expectedAssetSha256 &&
+          typeof constructionTarget.status === 'string' && constructionTarget.status
+          ? ['Playtest recorded ' + constructionTarget.status + ' for asset ' + assetId + ' sha256 ' + expectedAssetSha256 +
+            (constructionTarget.gameObjectId ? ' on ' + constructionTarget.gameObjectId : '') +
+            (constructionTarget.artifactDigest ? ' artifact ' + constructionTarget.artifactDigest : '') + '.']
+          : [];
+        const grounded = [...recorded, ...observations.filter(item => !recorded.includes(item))].slice(0, 24);
+        const brief = { schema: 'nyaninja-revision-brief/v1', projectId, assetId, baselineSha256: expectedAssetSha256, requirements, observations: grounded, nextChanges, assessment: recorded.length ? 'playtest_recorded' : 'operator_authored', improvement: 'not_verified', ...(recorded.length ? { constructionTarget } : {}) };
         const content = JSON.stringify(brief);
         const sha256 = createHash('sha256').update(content).digest('hex');
         const path = 'assets/construction/brief-' + sha256 + '.json';
@@ -1449,23 +1497,25 @@ export function createChatAssetTools({
     },
     {
       name: 'chat_asset_bind',
-      description: 'Bind the focused stored chat GLB into the open game workspace by exact hash. Merges into assets/bound-models.json without dropping earlier models, writes bound-model.js, and loads that binder from index.html. The loader checks SHA-256. A named project that does not match the open workspace is refused. Binding is not gameplay proof; the receipt stays gameplay: not_run.',
+      description: 'For root project.godot pass candidateId and candidateSha256 from a stored GLB receipt to create a reusable PackedScene. Place it in the intended scene separately. For HTML bind the focused stored chat GLB into the open game workspace by exact hash. Merges into assets/bound-models.json without dropping earlier models, writes bound-model.js, and loads that binder from index.html. The loader checks SHA-256. A named project that does not match the open workspace is refused. Binding is not gameplay proof; the receipt stays gameplay: not_run.',
       risk: 'write',
-      version: '1.0.0',
+      version: '1.1.0',
       capabilities: ['workspace.write'],
       effects: ['workspace.write'],
       inputSchema: {
         type: 'object',
         properties: {
           brief: { type: 'string', minLength: 1, maxLength: 1200 },
+          candidateId: { type: 'string', pattern: '^candidate-[a-f0-9]{32}$' },
+          candidateSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
           project: { type: 'string', minLength: 1, maxLength: 40 }
         },
         required: ['brief'],
         additionalProperties: false
       },
-      execute: async ({ brief, project = null }) => {
+      execute: async ({ brief, project = null, candidateId, candidateSha256 }) => {
         if (typeof brief !== 'string' || brief.length < 1) fail('CHAT_ASSET_BIND_INPUT_INVALID');
-        return run({ brief, action: 'use', project });
+        return run({ brief, action: 'use', project, candidateId, candidateSha256 });
       }
     }
   ];

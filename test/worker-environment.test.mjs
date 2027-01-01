@@ -32,7 +32,7 @@ test('HTTP edge exposes only the explicit repair-control environment allowlist',
   const exposed = publicRepairControlEnvironment(env);
   assert.equal(Object.isFrozen(exposed), true);
   assert.deepEqual(Object.keys(exposed).sort(), [
-    'ACCESS_AUD', 'ACCESS_TEAM_DOMAIN', 'CHAT_RUN_HOST', 'CF_VERSION_METADATA', 'GAME_ASSETS', 'GITHUB_APP_CLIENT_ID', 'MODEL_PROVIDER',
+    'ACCESS_AUD', 'ACCESS_TEAM_DOMAIN', 'ARTIFACT_PUBLIC_ORIGIN', 'STUDIO_PUBLIC_ORIGIN', 'CHAT_RUN_HOST', 'CF_VERSION_METADATA', 'GAME_ASSETS', 'GITHUB_APP_CLIENT_ID', 'MODEL_PROVIDER',
     'GITHUB_APP_CLIENT_SECRET', 'GITHUB_WEBHOOK_SECRET', 'GITHUB_STEWARDSHIP_BINDINGS_JSON',
     'GITHUB_STEWARDSHIP_STAGE', 'GITHUB_STEWARDSHIP_POLICY_JSON',
     'GITHUB_TOKEN', 'GITHUB_READ_TOKEN', 'CF_API_TOKEN', 'CLOUDFLARE_API_TOKEN',
@@ -48,6 +48,15 @@ test('HTTP edge exposes only the explicit repair-control environment allowlist',
   assert.equal(exposed.ACCESS_TEAM_DOMAIN, 'blue-paper-daba.cloudflareaccess.com');
   assert.equal(exposed.ACCESS_AUD, 'a'.repeat(64));
   assert.equal(exposed.RECEIPT_SIGNING_KEY_CONFIGURED, true);
+  assert.equal(exposed.ARTIFACT_PUBLIC_ORIGIN, undefined);
+  assert.equal(exposed.STUDIO_PUBLIC_ORIGIN, undefined);
+  const configured = publicRepairControlEnvironment({
+    ...env,
+    ARTIFACT_PUBLIC_ORIGIN: 'https://artifacts.example'
+  });
+  assert.equal(configured.ARTIFACT_PUBLIC_ORIGIN, 'https://artifacts.example');
+  assert.equal(new URL(configured.ARTIFACT_PUBLIC_ORIGIN).origin, 'https://artifacts.example');
+  assert.equal(/secret|token|key|password/i.test(configured.ARTIFACT_PUBLIC_ORIGIN), false);
   assert.equal('RUNNER_RECEIPT_SIGNING_KEY' in exposed, false);
   assert.equal('CONNECTION_VAULT_ENCRYPTION_KEY' in exposed, false);
   assert.equal('DATABASE' in exposed, false);

@@ -315,7 +315,7 @@ test('a second bind keeps the earlier model and the loader checks exact hashes',
       if (url === 'assets/bound-models.json') {
         return { ok: true, json: async () => manifest };
       }
-      const asset = saved.find(item => item.path.replace(/^public\//, '') === url);
+      const asset = saved.find(item => item.path === url || item.path.replace(/^public\//, '') === url);
       if (!asset) return { ok: false };
       const bytes = asset.assetId === first.chatAsset.assetId ? firstBytes : secondBytes;
       return { ok: true, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
@@ -327,6 +327,44 @@ test('a second bind keeps the earlier model and the loader checks exact hashes',
   }
   assert.equal(context.window.__NYANINJA_BOUND_MODELS__.status, 'loaded');
   assert.equal(context.window.__NYANINJA_BOUND_MODELS__.models.length, 2);
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.models.every(row => row.loaded === true && row.instantiated === false), true);
+  const firstBound = manifest.models.find(model => model.assetId === first.chatAsset.assetId);
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.markInstantiated(first.chatAsset.assetId, firstBound.gameObjectId, first.chatAsset.sha256), false);
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.models.find(row => row.assetId === first.chatAsset.assetId).instantiated, false);
+  context.window.__NYANINJA_GAMEPLAY__ = {
+    snapshot: () => ({ scene: 'playing', boss: { id: firstBound.gameObjectId }, player: { id: firstBound.gameObjectId } })
+  };
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.markInstantiated(first.chatAsset.assetId, firstBound.gameObjectId, first.chatAsset.sha256), false);
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.models.find(row => row.assetId === first.chatAsset.assetId).instantiated, false);
+  const scene = { isScene: true, children: [], add(node) { this.children.push(node); node.parent = this; } };
+  context.window.scene = scene;
+  const placeholder = {
+    isMesh: true, visible: true, name: firstBound.gameObjectId,
+    userData: { assetId: first.chatAsset.assetId, sha256: first.chatAsset.sha256, gameObjectId: firstBound.gameObjectId },
+    geometry: { attributes: { position: { count: 3, array: new Float32Array(9) } } },
+    children: []
+  };
+  scene.add(placeholder);
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.markInstantiated(first.chatAsset.assetId, firstBound.gameObjectId, first.chatAsset.sha256), false);
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.models.find(row => row.assetId === first.chatAsset.assetId).instantiated, false);
+  scene.children.length = 0;
+  assert.equal(typeof context.window.__NYANINJA_BOUND_MODELS__.instantiate, 'function');
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.instantiate(first.chatAsset.assetId, firstBound.gameObjectId, first.chatAsset.sha256), true);
+  const detached = scene.children.splice(0, scene.children.length);
+  assert.equal(detached.length > 0, true);
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.markInstantiated(first.chatAsset.assetId, firstBound.gameObjectId, first.chatAsset.sha256), false);
+  for (const node of detached) scene.add(node);
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.markInstantiated(first.chatAsset.assetId, firstBound.gameObjectId, first.chatAsset.sha256), true);
+  const instantiated = context.window.__NYANINJA_BOUND_MODELS__.models.find(row => row.assetId === first.chatAsset.assetId);
+  assert.equal(instantiated.instantiated, true);
+  assert.equal(instantiated.sceneAttached, true);
+  assert.ok(instantiated.meshCount > 0);
+  const meshes = [];
+  const walk = node => { if (!node) return; if (node.isMesh) meshes.push(node); for (const child of node.children || []) walk(child); };
+  for (const node of scene.children) walk(node);
+  assert.equal(meshes.length > 0, true);
+  assert.equal(meshes.every(node => node.userData.assetId === first.chatAsset.assetId && node.userData.sha256 === first.chatAsset.sha256 && node.geometry.attributes.position.count > 3), true);
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.markInstantiated(first.chatAsset.assetId, 'wrong-object', first.chatAsset.sha256), false);
 
   const tampered = {
     window: {},

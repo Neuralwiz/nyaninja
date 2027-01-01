@@ -359,17 +359,43 @@ try:
     disk_free = int(usage.f_bavail * usage.f_frsize)
     disk_total = int(usage.f_blocks * usage.f_frsize)
 except Exception: pass
-def probe(executable, argv):
+def probe(executable, argv, timeout=5):
     path = argv[0] if argv[0].startswith('/') else shutil.which(argv[0])
     if not path or (argv[0].startswith('/') and not os.path.exists(path)):
         return {'name': executable, 'available': False, 'version': None, 'path': None}
     try:
-        completed = subprocess.run(argv, capture_output=True, text=True, timeout=5)
+        completed = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
         text = ((completed.stdout or '') + '\n' + (completed.stderr or '')).strip().splitlines()
         version = text[0][:80] if text else None
         return {'name': executable, 'available': completed.returncode == 0, 'version': version, 'path': path[:160]}
     except Exception:
         return {'name': executable, 'available': False, 'version': None, 'path': path[:160] if path else None}
+def blender_runtime_probe():
+    blender = shutil.which('blender')
+    missing = [
+        {'name': 'blender', 'available': False, 'version': None, 'path': blender[:160] if blender else None},
+        {'name': 'blenderPython', 'available': False, 'version': None, 'path': blender[:160] if blender else None},
+        {'name': 'blenderNumpy', 'available': False, 'version': None, 'path': blender[:160] if blender else None}
+    ]
+    if not blender:
+        return missing
+    try:
+        completed = subprocess.run(
+            [blender, '--background', '--factory-startup', '--python-expr',
+             'import bpy,sys\nprint("BLENDER Blender " + bpy.app.version_string)\nprint("PY " + sys.version.split()[0])\ntry:\n import numpy\n print("NP " + numpy.__version__)\nexcept Exception:\n print("NP missing")'],
+            capture_output=True, text=True, timeout=20)
+        lines = ((completed.stdout or '') + '\n' + (completed.stderr or '')).splitlines()
+        blender_version = next((line[8:].strip()[:80] for line in lines if line.startswith('BLENDER ')), None)
+        python_version = next((line[3:].strip()[:80] for line in lines if line.startswith('PY ')), None)
+        numpy_version = next((line[3:].strip()[:80] for line in lines if line.startswith('NP ')), None)
+        ok = completed.returncode == 0
+        return [
+            {'name': 'blender', 'available': ok and bool(blender_version), 'version': blender_version, 'path': blender[:160]},
+            {'name': 'blenderPython', 'available': ok and bool(python_version), 'version': python_version, 'path': blender[:160]},
+            {'name': 'blenderNumpy', 'available': ok and bool(numpy_version) and numpy_version != 'missing', 'version': None if numpy_version in (None, 'missing') else numpy_version, 'path': blender[:160]}
+        ]
+    except Exception:
+        return missing
 cached = data.get('toolchain')
 toolchain_reused = False
 toolchain = []
@@ -399,8 +425,10 @@ if not toolchain_reused:
         probe('numpy', ['python3', '-I', '-c', 'import numpy; print(numpy.__version__)']),
         probe('git', ['git', '--version']),
         probe('ffmpeg', ['ffmpeg', '-version']),
-        probe('blender', ['blender', '--version']),
-        probe('mujoco', ['/opt/mujoco/bin/python', '-I', '-c', 'import mujoco; print(mujoco.__version__)'])
+        probe('mujoco', ['/opt/mujoco/bin/python', '-I', '-c', 'import mujoco; print(mujoco.__version__)']),
+        probe('mujocoPython', ['/opt/mujoco/bin/python', '--version']),
+        probe('godot', ['godot', '--version']),
+        *blender_runtime_probe()
     ]
 def file_digest(path):
     try:
@@ -419,8 +447,11 @@ result = {
     'hostname': (platform.node() or '')[:80] or None,
     'previewScriptSha256': file_digest('/usr/local/bin/glb-preview.py'),
     'cpuSlots': cpu_count,
+    'cpuQuota': cpu_max[:40] if isinstance(cpu_max, str) and cpu_max else None,
     'activeCpuProcesses': max(0, active - 1),
     'availableMemoryBytes': available,
+    'memoryLimitBytes': int(mem_limit) if mem_limit and mem_limit != 'max' and str(mem_limit).isdigit() else None,
+    'memoryCurrentBytes': int(mem_current) if mem_current and str(mem_current).isdigit() else None,
     'memoryPerTaskBytes': int(os.environ.get('NYANINJA_MEMORY_PER_TASK_BYTES', '536870912')),
     'runnerSlots': max(0, int(os.environ.get('NYANINJA_MAX_RUNNING_JOBS', '6')) - running_jobs),
     'activeRunnerJobs': running_jobs,

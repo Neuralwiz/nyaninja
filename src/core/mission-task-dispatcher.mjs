@@ -292,7 +292,13 @@ export function createMissionTaskDispatcher({
       if (!isRecord(integration) || integration.status !== 'integrated') {
         fail(integration?.reason ?? 'MISSION_ISOLATED_WORKSPACE_INTEGRATION_REQUIRED');
       }
-      output = isolated.output;
+      output = {
+        ...isolated.output,
+        ...(Number.isSafeInteger(integration.revision) ? {
+          workspaceRevision: integration.revision,
+          revision: integration.revision
+        } : {})
+      };
     } else if (worker && task.risk === 'read' && typeof executeMissionWorkerTask === 'function') {
       output = await executeMissionWorkerTask({
         task: structuredClone(taskWithResolvedArguments), tool, args: structuredClone(args),

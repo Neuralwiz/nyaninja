@@ -224,8 +224,23 @@ function classifyMissing({ toolName, state, args, available, remainingUsd, analy
     return 'resource_exhaustion';
   }
   if (walk.cyclic) return 'cyclic_prerequisite';
-  const interrupted = (Array.isArray(receipts) ? receipts : []).some(row =>
-    row?.kind === 'tool' && row.name === toolName && row.status === 'unknown');
+  const history = Array.isArray(receipts) ? receipts : [];
+  const interrupted = history.some((row, index) => {
+    if (row?.kind !== 'tool' || row.name !== toolName || row.status !== 'unknown') return false;
+    // Only reconcile read-only render evidence with a later verified result for the exact inputs.
+    if (toolName !== 'chat_asset_render_evidence') return true;
+    const input = row.input;
+    if (!input?.candidateId || !SHA256.test(input.candidateSha256 ?? '') ||
+        !Array.isArray(input.viewIds) || !input.viewIds.length) return true;
+    return !history.slice(index + 1).some(later =>
+      later?.kind === 'tool' && later.name === toolName && later.status === 'ok' &&
+      classifyToolOutcome(later) === 'success' &&
+      later.output?.inputEvidence === 'verified' &&
+      later.output?.model?.assetId === input.candidateId &&
+      later.output?.model?.sha256 === input.candidateSha256 &&
+      Array.isArray(later.output?.suppliedViewIds) &&
+      JSON.stringify(later.output.suppliedViewIds) === JSON.stringify(input.viewIds));
+  });
   if (interrupted) return 'interrupted_execution';
   if (toolName === 'chat_asset_render_evidence') {
     const viewIds = Array.isArray(args?.viewIds) ? args.viewIds : [];
@@ -285,7 +300,7 @@ export function resolveCapabilityPrerequisites({
       (port.id === 'candidate' && Boolean(state.candidate)));
   };
   const availableProducers = producers
-    .filter(name => (available.size === 0 || available.has(name)) && producerReady(name))
+    .filter(name => available.has(name) && producerReady(name))
     .sort((left, right) => left.localeCompare(right));
   const producerRows = Array.isArray(receipts) ? receipts : [];
   const failedProducer = producers.find(name => producerRows.some(row =>
@@ -307,7 +322,9 @@ export function resolveCapabilityPrerequisites({
       classification = 'invalid_artifact_identity';
     }
   }
-  const nextProducer = availableProducers.find(name => name !== failedProducer) ?? availableProducers[0] ?? null;
+  const nextProducer = ['resource_exhaustion', 'cyclic_prerequisite', 'interrupted_execution'].includes(classification)
+    ? null
+    : availableProducers.find(name => name !== failedProducer) ?? availableProducers[0] ?? null;
   return Object.freeze({
     schema: PRODUCT_CAPABILITY_PREREQUISITE_SCHEMA,
     mapped: true,
@@ -354,8 +371,7 @@ export function productPrerequisiteToolHints(rows = [], availableTools = [], { p
       receipts: rows,
       availableTools
     });
-    return (preview.availableProducers.length ? preview.availableProducers : preview.producers)
-      .filter(name => available.has(name));
+    return preview.nextProducer ? [preview.nextProducer] : [];
   }
   if (!Array.isArray(state.render?.suppliedViewIds) || state.render.suppliedViewIds.length === 0) {
     return ['chat_asset_render_evidence'].filter(name => available.has(name));

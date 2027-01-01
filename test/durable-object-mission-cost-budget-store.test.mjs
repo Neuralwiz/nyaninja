@@ -37,7 +37,10 @@ test('mission model spend reservations are atomic, isolated and idempotent', () 
   const first = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 300_000, reservationMicroUsd: 150_000 });
   const second = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 300_000, reservationMicroUsd: 150_000 });
   assert.equal(first.reserve({ missionId: 'mission-a', reservationId: id(1) }).reserved, true);
-  assert.equal(second.reserve({ missionId: 'mission-a', reservationId: id(1) }).duplicate, true);
+  const replayed = second.reserve({ missionId: 'mission-a', reservationId: id(1) });
+  assert.equal(replayed.duplicate, true);
+  assert.equal(replayed.reserved, false, 'a duplicate reservation id must not authorize a second paid dispatch');
+  assert.equal(replayed.reason, 'MISSION_COST_RESERVATION_DUPLICATE');
   assert.equal(second.reserve({ missionId: 'mission-a', reservationId: id(2) }).reserved, true);
   assert.equal(first.reserve({ missionId: 'mission-a', reservationId: id(3) }).reason, 'MISSION_COST_CEILING_EXCEEDED');
   assert.equal(first.get({ missionId: 'mission-b' }).reservedMicroUsd, 0);
@@ -151,6 +154,35 @@ test('explicit late provider evidence reconciles expiry once in either direction
   }
 });
 
+test('unknown provider outcomes hold reserved spend until one idempotent reconcile', () => {
+  const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 300_000 });
+  const input = { missionId: 'mission-reconcile', reservationId: id(701) };
+  store.reserve({ ...input, amountMicroUsd: 150_000 });
+  const held = store.get(input);
+  assert.equal(held.reservedMicroUsd, 150_000);
+  assert.equal(held.spentMicroUsd, 0);
+  store.settle({ ...input, actualMicroUsd: 150_000, costSource: 'conservative_estimate', outcome: 'unknown' });
+  const unknown = store.get(input);
+  assert.equal(unknown.reservedMicroUsd, 0);
+  assert.equal(unknown.spentMicroUsd, 150_000);
+  assert.equal(unknown.uncertainSpentMicroUsd, 150_000);
+  assert.equal(store.settle({ ...input, actualMicroUsd: 0, costSource: 'estimate', outcome: 'completed' }).duplicate, true);
+  assert.equal(store.get(input).spentMicroUsd, 150_000, 'missing usage must not refund unknown spend to zero');
+  const lower = store.settle({ ...input, actualMicroUsd: 20_000, costSource: 'provider', outcome: 'completed' });
+  assert.equal(lower.settled, true);
+  assert.equal(lower.budget.spentMicroUsd, 20_000);
+  assert.equal(store.settle({ ...input, actualMicroUsd: 180_000, costSource: 'provider', outcome: 'completed' }).duplicate, true);
+  assert.equal(store.get(input).spentMicroUsd, 20_000);
+
+  const high = { missionId: 'mission-reconcile-high', reservationId: id(702) };
+  store.reserve({ ...high, amountMicroUsd: 150_000 });
+  store.settle({ ...high, actualMicroUsd: 150_000, costSource: 'conservative_estimate', outcome: 'unknown' });
+  const raised = store.settle({ ...high, actualMicroUsd: 180_000, costSource: 'provider', outcome: 'completed' });
+  assert.equal(raised.budget.spentMicroUsd, 180_000);
+  assert.equal(store.settle({ ...high, actualMicroUsd: 180_000, costSource: 'provider', outcome: 'completed' }).duplicate, true);
+  assert.equal(store.get(high).spentMicroUsd, 180_000);
+});
+
 test('explicit unknown settlement reconciles later provider evidence exactly once', () => {
   for (const actualMicroUsd of [20_000, 180_000]) {
     const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 300_000 });
@@ -179,4 +211,135 @@ test('owner continuation migrates a persisted two-dollar mission to the new defa
  const grant=current.continueOwnerRun({missionId:input.missionId,grantKey:'owner-run-upgrade'});
  assert.equal(grant.raised,true);assert.equal(grant.budget.budgetMicroUsd,10_000_000);assert.equal(grant.budget.spentMicroUsd,100_000);
  assert.equal(current.continueOwnerRun({missionId:input.missionId,grantKey:'owner-run-second'}).raised,false);
+});
+
+test('a new mission stays on the two-dollar default until the owner authorizes more', () => {
+  const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 2_000_000 });
+  const budget = store.get({ missionId: 'mission-default-two' });
+  assert.equal(budget.budgetMicroUsd, 2_000_000);
+  assert.equal(budget.authorizedBudgetMicroUsd, null);
+  assert.equal(budget.spentMicroUsd, 0);
+  assert.equal(budget.remainingMicroUsd, 2_000_000);
+});
+
+test('the owner can authorize five dollars on a new mission before any spend', () => {
+  const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 2_000_000 });
+  const authorized = store.authorize({
+    missionId: 'mission-five', projectId: 'a'.repeat(32), authorizedMicroUsd: 5_000_000, actor: 'owner'
+  });
+  assert.equal(authorized.authorized, true);
+  assert.equal(authorized.duplicate, false);
+  assert.equal(authorized.budget.budgetMicroUsd, 5_000_000);
+  assert.equal(authorized.budget.authorizedBudgetMicroUsd, 5_000_000);
+  assert.equal(authorized.budget.remainingMicroUsd, 5_000_000);
+  assert.equal(authorized.budget.authorization.actor, 'owner');
+  assert.equal(authorized.budget.authorization.projectId, 'a'.repeat(32));
+  assert.equal(authorized.budget.authorization.amountMicroUsd, 5_000_000);
+  assert.equal(typeof authorized.budget.authorization.authorizedAt, 'string');
+  const replay = store.authorize({
+    missionId: 'mission-five', projectId: 'a'.repeat(32), authorizedMicroUsd: 5_000_000, actor: 'owner'
+  });
+  assert.equal(replay.authorized, true);
+  assert.equal(replay.duplicate, true);
+  assert.equal(replay.budget.budgetMicroUsd, 5_000_000);
+});
+
+test('authorization above five dollars is rejected and leaves the default ceiling', () => {
+  const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 2_000_000 });
+  const rejected = store.authorize({
+    missionId: 'mission-too-high', projectId: 'a'.repeat(32), authorizedMicroUsd: 5_000_001, actor: 'owner'
+  });
+  assert.equal(rejected.authorized, false);
+  assert.equal(rejected.reason, 'MISSION_COST_AUTHORIZE_MAX_EXCEEDED');
+  assert.equal(store.get({ missionId: 'mission-too-high' }).budgetMicroUsd, 2_000_000);
+});
+
+test('authorization is bound to the project and cannot top up after the first grant', () => {
+  const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 2_000_000 });
+  store.authorize({
+    missionId: 'mission-bound', projectId: 'a'.repeat(32), authorizedMicroUsd: 3_000_000, actor: 'owner'
+  });
+  const otherProject = store.authorize({
+    missionId: 'mission-bound', projectId: 'b'.repeat(32), authorizedMicroUsd: 3_000_000, actor: 'owner'
+  });
+  assert.equal(otherProject.authorized, false);
+  assert.equal(otherProject.reason, 'MISSION_COST_AUTHORIZE_PROJECT_MISMATCH');
+  const topped = store.authorize({
+    missionId: 'mission-bound', projectId: 'a'.repeat(32), authorizedMicroUsd: 5_000_000, actor: 'owner'
+  });
+  assert.equal(topped.authorized, false);
+  assert.equal(topped.reason, 'MISSION_COST_AUTHORIZE_LOCKED');
+  assert.equal(store.get({ missionId: 'mission-bound' }).budgetMicroUsd, 3_000_000);
+});
+
+test('authorization is refused after spend or reservation and cannot raise a lowered cap', () => {
+  const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 2_000_000 });
+  store.reserve({ missionId: 'mission-spent', reservationId: id(801), amountMicroUsd: 150_000 });
+  const afterReserve = store.authorize({
+    missionId: 'mission-spent', projectId: 'a'.repeat(32), authorizedMicroUsd: 5_000_000, actor: 'owner'
+  });
+  assert.equal(afterReserve.authorized, false);
+  assert.equal(afterReserve.reason, 'MISSION_COST_AUTHORIZE_AFTER_SPEND');
+  store.settle({ missionId: 'mission-spent', reservationId: id(801), actualMicroUsd: 20_000, costSource: 'provider' });
+  const afterSpend = store.authorize({
+    missionId: 'mission-spent', projectId: 'a'.repeat(32), authorizedMicroUsd: 5_000_000, actor: 'owner'
+  });
+  assert.equal(afterSpend.authorized, false);
+  assert.equal(afterSpend.reason, 'MISSION_COST_AUTHORIZE_AFTER_SPEND');
+  assert.equal(store.get({ missionId: 'mission-spent' }).budgetMicroUsd, 2_000_000);
+
+  store.cap({ missionId: 'mission-capped', capMicroUsd: 1_000_000 });
+  const raisedCap = store.authorize({
+    missionId: 'mission-capped', projectId: 'a'.repeat(32), authorizedMicroUsd: 5_000_000, actor: 'owner'
+  });
+  assert.equal(raisedCap.authorized, false);
+  assert.equal(raisedCap.reason, 'MISSION_COST_AUTHORIZE_CAPPED');
+  assert.equal(store.get({ missionId: 'mission-capped' }).budgetMicroUsd, 1_000_000);
+});
+
+test('continuation and a later default increase cannot exceed the authorized ceiling or reset spend', () => {
+  const db = storage();
+  const store = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 2_000_000 });
+  store.authorize({
+    missionId: 'mission-auth-continue', projectId: 'a'.repeat(32), authorizedMicroUsd: 5_000_000, actor: 'owner'
+  });
+  store.reserve({ missionId: 'mission-auth-continue', reservationId: id(802), amountMicroUsd: 150_000 });
+  store.settle({ missionId: 'mission-auth-continue', reservationId: id(802), actualMicroUsd: 40_000, costSource: 'provider' });
+  const laterDefault = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 10_000_000 });
+  const continued = laterDefault.continueOwnerRun({ missionId: 'mission-auth-continue', grantKey: 'owner-run-auth-1' });
+  assert.equal(continued.raised, false);
+  assert.equal(continued.budget.budgetMicroUsd, 5_000_000);
+  assert.equal(continued.budget.spentMicroUsd, 40_000);
+  assert.equal(continued.budget.remainingMicroUsd, 4_960_000);
+  laterDefault.cap({ missionId: 'mission-auth-continue', capMicroUsd: 3_000_000 });
+  const afterCap = laterDefault.continueOwnerRun({ missionId: 'mission-auth-continue', grantKey: 'owner-run-auth-2' });
+  assert.equal(afterCap.raised, false);
+  assert.equal(afterCap.budget.budgetMicroUsd, 3_000_000);
+  const reopen = laterDefault.authorize({
+    missionId: 'mission-auth-continue', projectId: 'a'.repeat(32), authorizedMicroUsd: 5_000_000, actor: 'owner'
+  });
+  assert.equal(reopen.duplicate, true);
+  assert.equal(reopen.budget.budgetMicroUsd, 3_000_000);
+  assert.equal(laterDefault.get({ missionId: 'mission-auth-continue' }).budgetMicroUsd, 3_000_000);
+});
+
+test('spend remaining and reserved amounts stay distinct after authorization', () => {
+  const store = createDurableObjectMissionCostBudgetStore({
+    storage: storage(), budgetMicroUsd: 2_000_000, reservationMicroUsd: 150_000
+  });
+  store.authorize({
+    missionId: 'mission-ledger', projectId: 'a'.repeat(32), authorizedMicroUsd: 5_000_000, actor: 'owner'
+  });
+  store.reserve({ missionId: 'mission-ledger', reservationId: id(803), amountMicroUsd: 150_000 });
+  const reserved = store.get({ missionId: 'mission-ledger' });
+  assert.equal(reserved.budgetMicroUsd, 5_000_000);
+  assert.equal(reserved.spentMicroUsd, 0);
+  assert.equal(reserved.reservedMicroUsd, 150_000);
+  assert.equal(reserved.remainingMicroUsd, 4_850_000);
+  store.settle({ missionId: 'mission-ledger', reservationId: id(803), actualMicroUsd: 25_000, costSource: 'provider' });
+  const settled = store.get({ missionId: 'mission-ledger' });
+  assert.equal(settled.spentMicroUsd, 25_000);
+  assert.equal(settled.reservedMicroUsd, 0);
+  assert.equal(settled.remainingMicroUsd, 4_975_000);
+  assert.equal(settled.uncertainSpentMicroUsd, 0);
 });

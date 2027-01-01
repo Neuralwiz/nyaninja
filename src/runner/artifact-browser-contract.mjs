@@ -3,6 +3,87 @@ import { isProjectResourceError } from '../adapters/game/artifact-gameplay-probe
 import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '../core/web-design-audit.mjs';
 import { evaluateDesignQuality } from '../core/design-quality-engine.mjs';
 
+export function artifactPathWithoutCapability(pathname) {
+  const parts = String(pathname ?? '').split('/');
+  if (parts[1] === 'v1' && parts[2] === 'projects' && parts[4] === 'artifacts' &&
+      /^[a-f0-9]{64}$/.test(parts[5] ?? '') && typeof parts[6] === 'string' && parts[6].includes('.')) {
+    return parts.slice(0, 6).concat(parts.slice(7)).join('/');
+  }
+  return String(pathname ?? '');
+}
+
+export function artifactObservationUrlDigest(value) {
+  if (typeof value !== 'string' || !value || value.length > 4096) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    return createHash('sha256').update(url.origin + url.pathname).digest('hex');
+  } catch { return null; }
+}
+
+function redactRuntimeSecrets(value) {
+  return String(value ?? '')
+    .replace(/(^|[?&])((?:code|grant|grantId|token)=)[^&\s#]+/gi, '$1$2[redacted]')
+    .replace(/(__Host-nyaninja_(?:artifact|preview)=)[^;\s]+/gi, '$1[redacted]');
+}
+
+export function redactArtifactObservationUrl(value) {
+  if (typeof value !== 'string' || !value || value.length > 4096) return null;
+  let url;
+  try { url = new URL(value, 'https://nyaninja.invalid'); }
+  catch { return null; }
+  const parts = url.pathname.split('/');
+  if (parts[1] === 'v1' && parts[2] === 'projects' && parts[3] && parts[4] === 'artifacts' &&
+      /^[a-f0-9]{64}$/.test(parts[5] ?? '') && parts.length >= 7 && parts[6]) {
+    const route = parts.slice(1, 6).join('/');
+    const rest = parts.slice(7).filter(Boolean);
+    const filePath = rest.join('/');
+    if (rest.length >= 2 && /\.[A-Za-z0-9]{1,8}$/.test(rest[rest.length - 1])) return route + '/' + filePath;
+    return route;
+  }
+  if (parts[1] === 'v1' && parts[2] === 'projects' && parts[3] &&
+      (parts[4] === 'artifact-launch' || parts[4] === 'preview-launch')) {
+    const route = parts.slice(1, 5).join('/');
+    return url.origin === 'https://nyaninja.invalid' ? route : url.origin + '/' + route;
+  }
+  const path = url.pathname.replace(/^\/+/, '');
+  if (!path) return null;
+  return url.origin === 'https://nyaninja.invalid' ? path : url.origin + url.pathname;
+}
+
+function cookieNamesOnly(cookieHeader) {
+  if (typeof cookieHeader !== 'string' || !cookieHeader.trim()) return [];
+  const names = [];
+  for (const part of cookieHeader.split(';')) {
+    const index = part.indexOf('=');
+    const name = (index < 0 ? part : part.slice(0, index)).trim();
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+export function redactArtifactLoggedRequest(input) {
+  const source = typeof input === 'string' ? { url: input } : (input && typeof input === 'object' ? input : {});
+  const url = typeof source.url === 'string' ? redactArtifactObservationUrl(source.url) : null;
+  const cookieNames = cookieNamesOnly(source.cookie);
+  const body = typeof source.body === 'string' ? redactRuntimeSecrets(source.body) : null;
+  return {
+    url,
+    cookiePresent: cookieNames.length > 0,
+    cookieNames,
+    body
+  };
+}
+
+export function logRedactedArtifactRequest(request) {
+  const redacted = redactArtifactLoggedRequest({
+    url: request?.url,
+    cookie: request?.headers?.get?.('cookie') ?? ''
+  });
+  console.info('artifact-request', redacted);
+  return redacted;
+}
+
 export function projectPreviewUrl(requestUrl, projectId) {
   const url = new URL(requestUrl);
   url.pathname = '/v1/projects/' + encodeURIComponent(projectId) + '/preview';
@@ -40,8 +121,13 @@ export function buildArtifactPreviewUrl(requestUrl, {
     return null;
   }
   const url = new URL(requestUrl);
+  if (typeof capability?.artifactOrigin !== 'string' || !capability.artifactOrigin) return null;
+  const artifactOrigin = new URL(capability.artifactOrigin);
+  if (artifactOrigin.username || artifactOrigin.password || artifactOrigin.origin === url.origin) return null;
+  url.protocol = artifactOrigin.protocol;
+  url.host = artifactOrigin.host;
   url.pathname = '/v1/projects/' + encodeURIComponent(projectId) + '/artifacts/' +
-    manifest.artifactDigest + '/' + capability.token + '/' +
+    manifest.artifactDigest + '/' +
     entrypoint.split('/').map(encodeURIComponent).join('/');
   url.search = '';
   url.hash = '';
@@ -263,15 +349,18 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
       return { status: 'inconclusive', artifactDigest, inspectedAt,
         reason: 'BROWSER_ARTIFACT_URL_UNVERIFIABLE', observedUrl: null };
     }
-    if (expected.origin !== observed.origin || expected.pathname !== observed.pathname) {
+    if (expected.origin !== observed.origin ||
+        artifactPathWithoutCapability(expected.pathname) !== artifactPathWithoutCapability(observed.pathname)) {
       return { status: 'inconclusive', artifactDigest, inspectedAt,
         reason: 'BROWSER_ARTIFACT_URL_MISMATCH',
-        observedUrl: observed.origin + observed.pathname };
+        observedUrl: redactArtifactObservationUrl(observed.origin + observed.pathname) };
     }
   }
   const pageErrors = Array.isArray(inspection.pageErrors) ? inspection.pageErrors.slice(0, 20) : [];
   const consoleErrors = Array.isArray(inspection.consoleErrors) ? inspection.consoleErrors.slice(0, 20) : [];
-  const resourceErrors = Array.isArray(inspection.resourceErrors) ? inspection.resourceErrors.filter(isProjectResourceError).slice(0, 20) : [];
+  const resourceErrors = Array.isArray(inspection.resourceErrors)
+    ? inspection.resourceErrors.filter(isProjectResourceError).slice(0, 20).map(value => redactArtifactObservationUrl(value)).filter(Boolean)
+    : [];
   const screenshot = result.result.screenshot;
   const screenshotCaptured = screenshot?.type === 'browser_screenshot' &&
     ['image/jpeg', 'image/png', 'image/webp'].includes(screenshot.mediaType) &&
@@ -285,7 +374,8 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
     artifactDigest,
     inspectedAt,
     readyState: String(inspection.readyState ?? 'unknown'),
-    url: typeof inspection.url === 'string' ? inspection.url : null,
+    url: redactArtifactObservationUrl(inspection.url),
+    urlDigest: artifactObservationUrlDigest(inspection.url),
     reason: status === 'inconclusive' ? 'BROWSER_RENDER_OR_SCREENSHOT_INCOMPLETE' : null,
     errorCount: pageErrors.length + consoleErrors.length + resourceErrors.length + (inspection.failedImages?.length ?? 0),
     title: String(inspection.title ?? '').slice(0, 180),
@@ -293,7 +383,13 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
     canvasCount: Number.isSafeInteger(inspection.canvasCount) ? inspection.canvasCount : 0,
     canvases: Array.isArray(inspection.canvases) ? inspection.canvases.slice(0, 8) : [],
     imageCount: Number.isSafeInteger(inspection.imageCount) ? inspection.imageCount : 0,
-    failedImages: Array.isArray(inspection.failedImages) ? inspection.failedImages.slice(0, 12) : [],
+    failedImages: Array.isArray(inspection.failedImages)
+      ? inspection.failedImages.slice(0, 12).map(value => redactArtifactObservationUrl(value)).filter(Boolean)
+      : [],
+    resourceCount: Number.isSafeInteger(inspection.resourceCount) ? inspection.resourceCount : 0,
+    assetResources: Array.isArray(inspection.assetResources)
+      ? inspection.assetResources.map(value => redactArtifactObservationUrl(value)).filter(Boolean).slice(0, 100)
+      : [],
     semantics: inspection.semantics && typeof inspection.semantics === 'object' ? {
       h1Count: Number.isSafeInteger(inspection.semantics.h1Count) ? inspection.semantics.h1Count : 0,
       headingCount: Number.isSafeInteger(inspection.semantics.headingCount) ? inspection.semantics.headingCount : 0,
@@ -381,15 +477,13 @@ export function buildPlayableArtifactEvent(build, requestUrl) {
   catch { return null; }
   const segments = target.pathname.split('/');
   const entrypoint = typeof preview.entrypoint === 'string' ? preview.entrypoint : '';
-  const token = segments[6] ?? '';
-  const servedPath = segments.slice(7).map(part => {
+  const servedPath = segments.slice(6).map(part => {
     try { return decodeURIComponent(part); } catch { return ''; }
   }).join('/');
-  if (target.origin !== base.origin || target.username || target.password ||
+  if (target.username || target.password ||
       target.search || target.hash ||
-      segments.length < 9 || segments[1] !== 'v1' || segments[2] !== 'projects' ||
+      segments.length < 8 || segments[1] !== 'v1' || segments[2] !== 'projects' ||
       !segments[3] || segments[4] !== 'artifacts' || segments[5] !== digest ||
-      !token || token.length > 1200 ||
       !isSafeArtifactPath(entrypoint) ||
       !/(?:^|\/)index\.html$/i.test(entrypoint) ||
       servedPath !== entrypoint) return null;

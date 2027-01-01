@@ -112,6 +112,22 @@ bm.to_mesh(missing.data)
 bm.free()
 missing.data.update()
 
+partial = geom.build_sdf_mesh("PartialRoots", [body, uniform_arm, {
+    "kind": "sweep",
+    "name": "armB",
+    "points": [[0.12, 0.12, 0.4], [0.18, 0.28, 0.41], [0.22, 0.42, 0.42]],
+    "radii": [0.07, 0.06, 0.04],
+    "mode": "union",
+    "smoothK": 0.02,
+}], resolution=24, smooth_k=0.03)
+bm = bmesh.new()
+bm.from_mesh(partial.data)
+doomed = [vert for vert in bm.verts if vert.co.x >= 0.16 and abs(vert.co.y) <= 0.08]
+bmesh.ops.delete(bm, geom=doomed, context="VERTS")
+bm.to_mesh(partial.data)
+bm.free()
+partial.data.update()
+
 with open(${JSON.stringify(resultPath)}, "w") as handle:
     json.dump({
         "flared": geom.measure_appendage_roots(flared),
@@ -120,6 +136,7 @@ with open(${JSON.stringify(resultPath)}, "w") as handle:
         "blurred": geom.measure_appendage_roots(blurred),
         "siblingPinch": geom.measure_appendage_roots(sibling),
         "missingNeck": geom.measure_appendage_roots(missing),
+        "partialRoots": geom.measure_appendage_roots(partial),
     }, handle)
 `);
   try {
@@ -149,6 +166,15 @@ test('root profile metric ranks a pinched join below a flared root and does not 
   assert.equal(uniform.junctionCurvature > flared.junctionCurvature, true, JSON.stringify({ uniform, flared }));
   assert.equal(measured.missingNeck.children[0].status, 'not_run', JSON.stringify(measured.missingNeck));
   assert.equal(measured.missingNeck.children[0].reason, 'ROOT_NECK_MISSING', JSON.stringify(measured.missingNeck));
+  assert.equal(measured.missingNeck.status, 'not_run', JSON.stringify(measured.missingNeck));
+  assert.equal(measured.missingNeck.minScore, null);
+  assert.equal(measured.partialRoots.status, 'partial', JSON.stringify(measured.partialRoots));
+  assert.equal(measured.partialRoots.measuredChildren, 1, JSON.stringify(measured.partialRoots));
+  assert.equal(measured.partialRoots.totalChildren, 2, JSON.stringify(measured.partialRoots));
+  assert.equal(measured.partialRoots.minScore, null);
+  assert.equal(measured.partialRoots.minNeckRatio, null);
+  assert.equal(measured.partialRoots.children.find(item => item.name === 'armA').status, 'not_run', JSON.stringify(measured.partialRoots));
+  assert.equal(measured.partialRoots.children.find(item => item.name === 'armB').status, 'measured', JSON.stringify(measured.partialRoots));
   assert.equal(measured.siblingPinch.children.find(item => item.name === 'armA').neckRatio < measured.pinched.children.find(item => item.name === 'armA').neckRatio + 0.08, true, JSON.stringify({
     pinched: measured.pinched.children,
     siblingPinch: measured.siblingPinch.children

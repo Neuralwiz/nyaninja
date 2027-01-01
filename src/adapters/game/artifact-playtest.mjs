@@ -4,6 +4,7 @@ import { GAMEPLAY_KEYS, isProjectResourceError } from './artifact-gameplay-probe
 import { screenshotIssue } from '../../core/screenshot-image.mjs';
 import { PLAYTEST_SCENARIOS, DEFAULT_CONTROLS, scenariosForClaims, evaluateClaimLedger } from '../../core/game-claim-ledger.mjs';
 import { inspectRenderedFrames } from '../../core/game-rendered-visuals.mjs';
+import { artifactPathWithoutCapability } from '../../runner/artifact-browser-contract.mjs';
 import { validateGameRequirementContract } from '../../core/game-requirement-contract.mjs';
 
 /**
@@ -33,19 +34,7 @@ export const REHEARSABLE_MOMENTS = Object.freeze(['bigWin', 'bonusIntro', 'clust
 export const ASSET_SCENARIO = Object.freeze([{ op: 'contactSheet', show: true }, { op: 'wait', ms: 150 }, { op: 'shot', label: 'contact-sheet' }, { op: 'contactSheet', show: false }, { op: 'snap', label: 'assets' }]);
 
 // In-page helpers, stringified into every scenario program.
-const PAGE_PRUNE = "(() => { const g = (window.NyaKit && window.NyaKit.harness ? window.NyaKit.harness() : null) || window.__NYANINJA_GAMEPLAY__; if (!g) return JSON.stringify({ contract: false }); let s; try { s = typeof g.snapshot === 'function' ? g.snapshot() : typeof g.getState === 'function' ? g.getState() : g.state; } catch (e) { return JSON.stringify({ contract: true, error: String(e && e.message || e).slice(0, 160) }); } if (!s || typeof s !== 'object') return JSON.stringify({ contract: true, error: 'SNAPSHOT_EMPTY' });" +
-  " const pick = (o, keys) => { if (!o || typeof o !== 'object') return o; const r = {}; for (const k of keys) if (o[k] !== undefined) r[k] = typeof o[k] === 'object' && o[k] !== null && !Array.isArray(o[k]) ? JSON.parse(JSON.stringify(o[k]).slice(0, 600).replace(/[^}\\]\"0-9a-z]*$/i, '') || 'null') : o[k]; return r; };" +
-  " const ent = ['id','type','hp','maxHp','alive','state','x','y','distance','screen','present','phase','pattern','patternsSeen','engaged','level','xp','attacks','equipped','name'];" +
-  " const arr = (a, n) => Array.isArray(a) ? a.slice(0, n).map(e => pick(e, ent)) : a;" +
-  " const num = v => typeof v === 'number' && isFinite(v) ? v : undefined; const out = { scene: s.scene, state: typeof s.state === 'string' ? s.state : undefined, paused: s.paused, score: s.score, balanceMinor: num(s.balanceMinor), betMinor: num(s.betMinor), balance: num(s.balance), credit: num(s.credit), bet: num(s.bet), spinning: typeof s.spinning === 'boolean' ? s.spinning : undefined, seed: g.seed ?? s.seed, player: pick(s.player, ent.concat(['position','worldX','worldY','health','maxHealth','equipment'])), enemies: arr(s.enemies, 12), combat: s.combat, stats: s.stats, progression: s.progression, collisions: s.collisions," +
-  " loot: s.loot && { dropped: s.loot.dropped, pickedUp: s.loot.pickedUp, onGround: arr(s.loot.onGround, 6) }, inventory: s.inventory && { open: s.inventory.open, items: arr(s.inventory.items, 10), equipped: s.inventory.equipped, pickedUp: s.inventory.pickedUp }, equipment: s.equipment, area: pick(s.area, ['id','index','count','name','visited']), level: pick(s.level, ['id','index','count']), room: pick(s.room, ['id','index','count'])," +
-  " boss: pick(s.boss, ent), game: pick(s.game, ['state','restartCount','restarts','deaths','paused','secretsFound','won']), ui: pick(s.ui, ['inventoryOpen','menuOpen','paused']), audio: s.audio, render: s.render && { entityModes: s.render.entityModes, animStates: s.render.animStates, animationFrames: s.render.animationFrames, assets: Array.isArray(s.render.assets) ? s.render.assets.slice(0, 16).map(a => ({ id: a.id, kind: a.kind, url: a.url, assetEvidence: a.assetEvidence, keyed: a.keyed, hadAlpha: a.hadAlpha, edgeOpaqueCoverage: a.edgeOpaqueCoverage, canvasCoverage: a.canvasCoverage, issues: a.issues })) : undefined, particles: s.render.particles, lightPasses: s.render.lightPasses, readability: s.render.readability && s.render.readability.measuring ? { viewport: s.render.readability.viewport, measuring: true, entities: Object.fromEntries(Object.entries(s.render.readability.entities || {}).slice(0, 8)) } : undefined } };" +
-  " const candidate = g.testPlan && typeof g.testPlan === 'object' ? g.testPlan : null; const encoded = candidate ? JSON.stringify(candidate) : ''; let projectState = null; try { const stateText = JSON.stringify(s); if (stateText && stateText.length <= 3500) projectState = JSON.parse(stateText); } catch {} const state = projectState && typeof projectState === 'object' && !Array.isArray(projectState) ? { ...out, ...projectState } : out; " +
-  // Preserve actual frame identities for the ledger and asset audit. Never truncate
-  // serialized JSON or invent partial animation evidence to fit the transport.
-  " const result = { contract: true, controls: g.controls || null, testPlan: encoded.length > 0 && encoded.length <= 5000 ? candidate : null, state }; let text = JSON.stringify(result);" +
-  " if (text.length > 9000 && state.render?.animationFrames) { delete state.render.animationFrames; text = JSON.stringify(result); }" +
-  " return text.length <= 9000 ? text : JSON.stringify({ contract: true, error: 'SNAPSHOT_TOO_LARGE' }); })()";
+const PAGE_PRUNE = "(()=>{const g=(window.NyaKit&&window.NyaKit.harness?window.NyaKit.harness():null)||window.__NYANINJA_GAMEPLAY__;if(!g)return JSON.stringify({contract:false});let s;try{s=typeof g.snapshot==='function'?g.snapshot():typeof g.getState==='function'?g.getState():g.state}catch(e){return JSON.stringify({contract:true,error:String(e&&e.message||e).slice(0,160)})}if(!s||typeof s!=='object')return JSON.stringify({contract:true,error:'SNAPSHOT_EMPTY'});const pick=(o,keys)=>{if(!o||typeof o!=='object')return o;const r={};for(const k of keys)if(o[k]!==undefined)r[k]=typeof o[k]==='object'&&o[k]!==null&&!Array.isArray(o[k])?JSON.parse(JSON.stringify(o[k]).slice(0,600).replace(/[^}\\]\"0-9a-z]*$/i,'')||'null'):o[k];return r};const ent=['id','type','hp','maxHp','alive','state','x','y','distance','screen','present','phase','pattern','patternsSeen','engaged','level','xp','attacks','equipped','name'];const arr=(a,n)=>Array.isArray(a)?a.slice(0,n).map(e=>pick(e,ent)):a;const num=v=>typeof v==='number'&&isFinite(v)?v:undefined;const out={scene:s.scene,state:typeof s.state==='string'?s.state:undefined,paused:s.paused,score:s.score,balanceMinor:num(s.balanceMinor),betMinor:num(s.betMinor),balance:num(s.balance),credit:num(s.credit),bet:num(s.bet),spinning:typeof s.spinning==='boolean'?s.spinning:undefined,seed:g.seed??s.seed,player:pick(s.player,ent.concat(['position','worldX','worldY','health','maxHealth','equipment'])),enemies:arr(s.enemies,12),combat:s.combat,stats:s.stats,progression:s.progression,collisions:s.collisions,loot:s.loot&&{dropped:s.loot.dropped,pickedUp:s.loot.pickedUp,onGround:arr(s.loot.onGround,6)},inventory:s.inventory&&{open:s.inventory.open,items:arr(s.inventory.items,10),equipped:s.inventory.equipped,pickedUp:s.inventory.pickedUp},equipment:s.equipment,area:pick(s.area,['id','index','count','name','visited']),level:pick(s.level,['id','index','count']),room:pick(s.room,['id','index','count']),boss:pick(s.boss,ent),game:pick(s.game,['state','restartCount','restarts','deaths','paused','secretsFound','won']),ui:pick(s.ui,['inventoryOpen','menuOpen','paused']),audio:s.audio,render:s.render&&{entityModes:s.render.entityModes,animStates:s.render.animStates,animationFrames:s.render.animationFrames,assets:Array.isArray(s.render.assets)?s.render.assets.slice(0,16).map(a=>({id:a.id,kind:a.kind,url:a.url,assetEvidence:a.assetEvidence,keyed:a.keyed,hadAlpha:a.hadAlpha,edgeOpaqueCoverage:a.edgeOpaqueCoverage,canvasCoverage:a.canvasCoverage,issues:a.issues})):undefined,particles:s.render.particles,lightPasses:s.render.lightPasses,readability: s.render.readability && s.render.readability.measuring?{viewport:s.render.readability.viewport,measuring:true,entities:Object.fromEntries(Object.entries(s.render.readability.entities||{}).slice(0,8))}:undefined}};const candidate=g.testPlan&&typeof g.testPlan==='object'?g.testPlan:null;const encoded=candidate?JSON.stringify(candidate):'';let projectState=null;try{const stateText=JSON.stringify(s);if(stateText&&stateText.length<=3500)projectState=JSON.parse(stateText)}catch{}const state=projectState&&typeof projectState==='object'&&!Array.isArray(projectState)?{...out,...projectState}:out;const result={contract:true,controls:g.controls||null,testPlan:encoded.length>0&&encoded.length<=5000?candidate:null,state};let text=JSON.stringify(result);if(text.length>9000&&state.render?.animationFrames){delete state.render.animationFrames;text=JSON.stringify(result)}return text.length<=9000?text:JSON.stringify({contract:true,error:'SNAPSHOT_TOO_LARGE'})})()";
 
 /** One scenario = one Browser Run call. The first call navigates to the artifact. */
 export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { navigate = false } = {}) {
@@ -86,11 +75,7 @@ export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { naviga
     }
   };
   validateOps(ops);
-  const installProbe = "(() => { if (window.__nyaPlaytest) return; const st = window.__nyaPlaytest = { pageErrors: [], consoleErrors: [], resourceErrors: [], keyDown: 0, keyUp: 0, frames: 0, maxGap: 0 }; const push = (l, v) => { if (l.length < 20) l.push(String(v || 'unknown').slice(0, 300)); };" +
-    " addEventListener('error', e => { if (e.target && e.target !== window) push(st.resourceErrors, e.target.src || e.target.href || e.target.tagName); else push(st.pageErrors, [e.message, e.filename, e.lineno].filter(Boolean).join(' @ ')); }, true);" +
-    " addEventListener('unhandledrejection', e => push(st.pageErrors, e.reason && e.reason.stack || e.reason)); const ce = console.error; console.error = function (...a) { push(st.consoleErrors, a.join(' ')); return ce.apply(this, a); };" +
-    " addEventListener('keydown', () => { st.keyDown++; }, true); addEventListener('keyup', () => { st.keyUp++; }, true);" +
-    " let last = performance.now(); const tick = now => { const dt = Math.max(0, now - last); last = now; st.frames++; if (dt > st.maxGap) st.maxGap = dt; requestAnimationFrame(tick); }; requestAnimationFrame(tick); })();";
+  const installProbe = "(()=>{if(window.__nyaPlaytest)return;const st=window.__nyaPlaytest={pageErrors:[],consoleErrors:[],resourceErrors:[],keyDown:0,keyUp:0,frames:0,maxGap:0};const push=(l,v)=>{if(l.length<20)l.push(String(v||'unknown').slice(0,300))};addEventListener('error',e=>{if(e.target&&e.target!==window)push(st.resourceErrors,e.target.src||e.target.href||e.target.tagName);else push(st.pageErrors,e.message)},true);addEventListener('unhandledrejection',e=>push(st.pageErrors,e.reason&&e.reason.stack||e.reason));const ce=console.error;console.error=(...a)=>{push(st.consoleErrors,a.join(' '));return ce.apply(console,a)};addEventListener('keydown',()=>{st.keyDown++},true);addEventListener('keyup',()=>{st.keyUp++},true);let last=performance.now();const tick=now=>{const dt=Math.max(0,now-last);last=now;st.frames++;if(dt>st.maxGap)st.maxGap=dt;requestAnimationFrame(tick)};requestAnimationFrame(tick)})();";
   return [
     'async () => {',
     'const call = (method, params = {}, timeoutMs = 10000) => browser.cdp({ method, params, sessionId: "active", timeoutMs });',
@@ -103,15 +88,13 @@ export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { naviga
     'const out = { type: "playtest_scenario", scenario: ' + JSON.stringify(scenarioId) + ', snaps: [], shots: [], trace: [], arrangeResults: {}, arranged: false, contract: false, controls: null };',
     'const evalAwait = async (expression, timeoutMs) => { const r = await call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, timeoutMs); return r?.result?.result?.value ?? r?.result?.value ?? null; };',
     navigate ? [
-      'await call("Page.enable"); await call("Runtime.enable");',
-      'await call("Page.addScriptToEvaluateOnNewDocument", { source: ' + JSON.stringify(installProbe) + ' });',
-      'await call("Page.navigate", { url: ' + JSON.stringify(target.toString()) + ' }, 30000);',
-      'const deadline = Date.now() + 9000; let ready = false;',
-      'while (Date.now() < deadline) { const v = await evalValue("JSON.stringify({ r: document.readyState, c: Boolean(window.__NYANINJA_GAMEPLAY__), u: location.href })"); try { const p = JSON.parse(v); if (p.r === "complete" && p.c) { ready = true; break; } if (p.r === "complete" && Date.now() > deadline - 5000) { ready = true; } } catch {} await delay(250); }',
-      'out.pageLoaded = ready;'
+      'await call("Page.enable");await call("Runtime.enable");await call("Page.addScriptToEvaluateOnNewDocument",{source:' + JSON.stringify(installProbe) + '});await call("Page.navigate",{url:' + JSON.stringify(target.toString()) + '},30000);',
+      'let deadline = Date.now() + 9000, ready = false;',
+      'while(Date.now()<deadline){const p=String(await evalValue("document.readyState+(window.__NYANINJA_GAMEPLAY__?1:0)"));if(p==="complete1"||p.startsWith("complete")&&Date.now()>deadline-5000){ready=true;break}await delay(250)}',
+      'out.pageLoaded=ready;'
     ].join('\n') : '',
     'const loc = await evalValue("location.origin + location.pathname");',
-    'if (loc !== ' + JSON.stringify(target.origin + target.pathname) + ') throw new Error("PLAYTEST_ARTIFACT_ORIGIN_MISMATCH");',
+    'if (loc !== ' + JSON.stringify(target.origin + artifactPathWithoutCapability(target.pathname)) + ') throw new Error("PLAYTEST_ARTIFACT_ORIGIN_MISMATCH");',
     'let last = await read(); out.contract = last.contract === true; out.controls = last.controls || null; out.testPlan = last.testPlan || null;',
     // An earlier scenario may have killed the player (enemies keep attacking). Precondition repair is a
     // fresh reload of the same artifact, never a state edit, and it is recorded in the trace.
@@ -154,9 +137,10 @@ export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { naviga
     '} };',
     'try { if (START_PENDING) await run([{ op: "start" }, { op: "wait", ms: 400 }]); await run(' + JSON.stringify(ops) + '); } catch (e) { out.error = String(e && e.message || e).slice(0, 160); }',
     'const errs = await evalValue("JSON.stringify(window.__nyaPlaytest || {})"); try { out.page = JSON.parse(errs); } catch { out.page = {}; }',
-    'const runtime = await evalValue("JSON.stringify((() => { try { const p = window.__nyaPlaytest || {}; const canvases = [...document.querySelectorAll(\'canvas\')].slice(0, 4).map(c => { const r = c.getBoundingClientRect(); const s = getComputedStyle(c); return { width: Math.round(r.width), height: Math.round(r.height), visible: r.width > 0 && r.height > 0 && s.display !== \'none\' && s.visibility !== \'hidden\' && Number(s.opacity) !== 0, inViewport: r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth }; }); return { frames: p.frames || 0, maxGapMs: Number.isFinite(p.maxGap) ? Math.round(p.maxGap) : null, canvases, viewport: { w: innerWidth, h: innerHeight }, keys: { d: p.keyDown || 0, u: p.keyUp || 0 } }; } catch { return null; } })())"); try { const rawRuntime = JSON.parse(runtime); if (rawRuntime) { rawRuntime.input = { keyDown: Math.max(0, (rawRuntime.keys?.d || 0) - (keyStart.d || 0)), keyUp: Math.max(0, (rawRuntime.keys?.u || 0) - (keyStart.u || 0)) }; delete rawRuntime.keys; out.runtime = rawRuntime; } else out.runtime = null; } catch { out.runtime = null; }',
-    'out.testPlan = last.testPlan || out.testPlan || null; const text = JSON.stringify(out); if (text.length > 22000) { for (const s of out.snaps.slice(0, -1)) if (s.state) delete s.state.render; }',
-    'if (await evalValue("location.origin + location.pathname") !== ' + JSON.stringify(target.origin + target.pathname) + ') throw new Error("PLAYTEST_ARTIFACT_ORIGIN_MISMATCH");',
+    'const runtime=await evalValue("JSON.stringify((()=>{try{const p=window.__nyaPlaytest||{},canvases=[...document.querySelectorAll(\'canvas\')].slice(0,4).map(c=>{const r=c.getBoundingClientRect(),s=getComputedStyle(c);return{width:Math.round(r.width),height:Math.round(r.height),visible:r.width>0&&r.height>0&&s.display!==\'none\'&&s.visibility!==\'hidden\'&&Number(s.opacity)!==0,inViewport:r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth}});return{frames:p.frames||0,maxGapMs:Number.isFinite(p.maxGap)?Math.round(p.maxGap):null,canvases,viewport:{w:innerWidth,h:innerHeight},keys:{d:p.keyDown||0,u:p.keyUp||0}}}catch{return null}})())");try{const rawRuntime=JSON.parse(runtime);if(rawRuntime){rawRuntime.input={keyDown:Math.max(0,(rawRuntime.keys?.d||0)-(keyStart.d||0)),keyUp:Math.max(0,(rawRuntime.keys?.u||0)-(keyStart.u||0))};delete rawRuntime.keys;out.runtime=rawRuntime}else out.runtime=null}catch{out.runtime=null}',
+    'try { out.boundModels = JSON.parse(await evalAwait("(async()=>{try{const S=window.__NYANINJA_BOUND_MODELS__;if(!S||!S.models)return null;const C=[window.scene,window.__NYANINJA_SCENE__].find(x=>x&&x.children),R=window.renderer||window.__NYANINJA_RENDERER__,F=!R||!(R.info&&R.info.render)||R.info.render.frame>0,U=(b,o)=>(b[o]|b[o+1]<<8|b[o+2]<<16|b[o+3]<<24)>>>0,H=async b=>{let s=\'\',u=new Uint8Array(await crypto.subtle.digest(\'SHA-256\',b));for(const x of u)s+=(x+256).toString(16).slice(1);return s},V=t=>{let h=2166136261;for(const c of t)h=Math.imul(h^c.charCodeAt(0),16777619);return(h>>>0).toString(16)},M=(x,i)=>{const p=x&&x.pbrMetallicRoughness||{},c=Array.isArray(p.baseColorFactor)?p.baseColorFactor.slice(0,4):[1,1,1,1],m=Number.isFinite(p.metallicFactor)?p.metallicFactor:1,r=Number.isFinite(p.roughnessFactor)?p.roughnessFactor:1;return[x&&x.name||\'material-\'+i+\'-\'+V(JSON.stringify([c,m,r])),c,m,r]},Q=(a,b)=>a&&b&&a.name==b[0]&&a.color+\'\'==b[1]&&a.metallic==b[2]&&a.roughness==b[3],X=n=>[n.position,n.rotation,n.scale,n.skeleton&&n.skeleton.boneMatrices]+\'\',G=async(p,s)=>{let r=await fetch(p);if(!r.ok)r=await fetch(p.indexOf(\'public/\')==0?p.slice(7):\'public/\'+p);if(!r.ok)return;const b=await r.arrayBuffer(),u=new Uint8Array(b);if(await H(b)!=s)return;const n=U(u,12);if(U(u,16)!=0x4e4f534a||20+n>u.length)return;const d=JSON.parse(new TextDecoder().decode(u.subarray(20,20+n))),m=[],t=[];for(const x of d.meshes||[])for(const q of x.primitives||[]){const a=d.accessors[q.attributes.POSITION];if(a)m.push([a.count,q.indices==null?0:d.accessors[q.indices].count,q.material??-1])}for(const a of d.animations||[])for(const ch of a.channels||[]){const i=ch.target&&ch.target.node;if(Number.isInteger(i)&&!t.includes(i))t.push(i)}return{m,a:(d.materials||[]).map(M),c:(d.animations||[]).map((x,i)=>x.name||\'clip-\'+i),t}},out=[];for(const m of S.models){const g=m.loaded&&await G(m.path,m.sha256),ns=[],hit={};let pl;const w=n=>{if(!n)return;const u=n.userData||n;if(u.assetId==m.assetId&&u.sha256==m.sha256){if(n.animationPlayer)pl=n.animationPlayer;if(n.gltfNode>=0)hit[n.gltfNode]=n;const p=n.geometry&&n.geometry.attributes&&n.geometry.attributes.position;if(p&&n.visible!==false&&(u.gameObjectId||n.name)==m.gameObjectId)ns.push(n)}(n.children||[]).map(w)};if(C&&F)w(C);const tn=g&&g.c.length?g.t.map(i=>hit[i]):[],n0=ns[0]||{},seen=new Set,okm=!!g&&g.m.every(mesh=>{const want=mesh[2]>=0&&g.a[mesh[2]];return ns.find(n=>{if(seen.has(n))return;const p=n.geometry.attributes.position,ix=n.geometry.index;if((p.count||p.array.length/3)!=mesh[0]||mesh[1]&&(ix&&(ix.count||ix.array.length))!=mesh[1]||(want?!Q(n.material,want):n.material))return;seen.add(n);return 1})}),bd=!!(pl&&pl.bound&&g&&g.c.length==(pl.clips||[]).length&&g.c.every(n=>(pl.clips||[]).some(c=>c.name==n))),t0=pl&&pl.time,x0=tn.map(n=>n&&X(n));if(g&&g.c.length)await new Promise(r=>setTimeout(r,80));const ok=okm&&(!g.c.length||bd&&tn.every(Boolean)&&pl.time!=t0&&tn.some((n,i)=>X(n)!=x0[i]));out.push({assetId:m.assetId,sha256:m.sha256,gameObjectId:m.gameObjectId,loaded:!!m.loaded,instantiated:!!ok,sceneAttached:!!ok,meshCount:ok?g.m.length:0,material:n0.material,clips:pl&&pl.clips,status:ok?\'instantiated\':m.status})}return JSON.stringify({models:out})}catch{return null}})()", 15000)); } catch { out.boundModels = null; }',
+    'out.testPlan = last.testPlan || out.testPlan || null; if (JSON.stringify(out).length > 22000) { for (const s of out.snaps.slice(0, -1)) if (s.state) delete s.state.render; }',
+    'if (await evalValue("location.origin + location.pathname") !== ' + JSON.stringify(target.origin + artifactPathWithoutCapability(target.pathname)) + ') throw new Error("PLAYTEST_ARTIFACT_ORIGIN_MISMATCH");',
     'return out;',
     '}'
   ].filter(Boolean).join('\n');
@@ -219,6 +203,50 @@ function validateProjectPlanOps(ops, depth = 0, budget = { count: 0, durationMs:
 
 const frameDigest = shot => (shot?.mediaType === 'image/jpeg' && !screenshotIssue(shot, 1_200_000))
   ? createHash('sha256').update(Buffer.from(shot.data, 'base64')).digest('hex') : null;
+
+const PROJECT_CLAIM_ID = /^[a-z][a-z0-9_-]{1,31}$/;
+
+function uniqueProjectClaimId(preferred, used) {
+  const stem = PROJECT_CLAIM_ID.test(preferred) ? preferred.slice(0, 28) : 'claim';
+  for (let index = 2; index < 100; index += 1) {
+    const candidate = stem + '-' + index;
+    if (PROJECT_CLAIM_ID.test(candidate) && !used.has(candidate)) return candidate;
+  }
+  throw new Error('PROJECT_CLAIM_ID_COLLISION');
+}
+
+function uncoveredRequirementClaim(objective) {
+  return {
+    id: objective.id, label: objective.outcome, intent: objective.sourceText,
+    scenario: '__requirement_not_planned__', assertion: { op: 'exists', path: '__missing__' }
+  };
+}
+
+/** Bind each registered requirement to one row. Submitted ids cannot mint or shadow that row. */
+function bindRegisteredRequirementClaims(objectives, submittedClaims) {
+  const used = new Set(objectives.map(objective => objective.id));
+  const boundSources = new Set();
+  const rows = objectives.map(objective => {
+    const matched = submittedClaims.find(claim => claim.intent === objective.sourceText && !boundSources.has(claim.intent));
+    if (!matched) return uncoveredRequirementClaim(objective);
+    boundSources.add(objective.sourceText);
+    return { ...matched, id: objective.id, label: objective.outcome, intent: objective.sourceText };
+  });
+  for (const claim of submittedClaims) {
+    if (objectives.some(objective => objective.sourceText === claim.intent)) continue;
+    let id = claim.id;
+    if (used.has(id)) id = uniqueProjectClaimId(id, used);
+    used.add(id);
+    rows.push({ ...claim, id });
+  }
+  return rows;
+}
+
+function registeredRequirementCovered(objective, row) {
+  return row?.id === objective.id
+    && row.intent === objective.sourceText
+    && row.scenario !== '__requirement_not_planned__';
+}
 
 /**
  * Run the full playtest against a signed artifact and return the claim ledger plus frames.
@@ -301,7 +329,6 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
                 if (!claim || typeof claim !== 'object' || !/^[a-z][a-z0-9_-]{1,31}$/.test(claim.id || '') ||
                   typeof claim.label !== 'string' || claim.label.length < 2 || claim.label.length > 120 ||
                   typeof claim.intent !== 'string' || claim.intent.length < 8 || claim.intent.length > 500 ||
-                  !String(ownerGoal).toLocaleLowerCase().includes(claim.intent.toLocaleLowerCase()) ||
                   typeof claim.scenario !== 'string' || !Object.hasOwn(scenarioMap, claim.scenario) ||
                   !claim.assertion || typeof claim.assertion !== 'object') return false;
                 const assertion = claim.assertion;
@@ -317,24 +344,27 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
               const planBudget = { count: 0 };
               for (const [, scenarioOps] of entries) validateProjectPlanOps(scenarioOps, 0, planBudget);
               for (const scenario of customEntries.map(([id]) => id)) if (!claimsInput.some(claim => claim.scenario === scenario)) throw new Error('PROJECT_TEST_SCENARIO_WITHOUT_CLAIM');
-              projectPlan = { scenarios: Object.fromEntries(entries), claims: claimsInput };
-              const submittedClaims = claimsInput.map(claim => ({ ...claim, assertion: { ...claim.assertion } }));
+              // A claim whose excerpt is absent from this owner request is not trusted.
+              // Dropping it keeps the catalogue playtest bound; it does not cover a requirement.
+              const groundedClaims = claimsInput.filter(claim =>
+                String(ownerGoal).toLocaleLowerCase().includes(claim.intent.toLocaleLowerCase()));
+              const groundedScenarios = new Set(groundedClaims.map(claim => claim.scenario));
+              const groundedEntries = entries.filter(([scenario]) =>
+                Object.hasOwn(PLAYTEST_SCENARIOS, scenario) || groundedScenarios.has(scenario));
+              if (!groundedClaims.length && !groundedEntries.length) {
+                run.projectPlanStatus = 'not_provided';
+              } else {
+              projectPlan = { scenarios: Object.fromEntries(groundedEntries), claims: groundedClaims };
+              const submittedClaims = groundedClaims.map(claim => ({ ...claim, assertion: { ...claim.assertion } }));
               if (validatedRequirements) {
-                projectClaims = validatedRequirements.objectives.map(objective => {
-                  const matched = submittedClaims.find(claim => claim.intent === objective.sourceText);
-                  return matched
-                    ? { ...matched, id: objective.id, label: objective.outcome, intent: objective.sourceText }
-                    : { id: objective.id, label: objective.outcome, intent: objective.sourceText,
-                        scenario: '__requirement_not_planned__', assertion: { op: 'exists', path: '__missing__' } };
-                });
-                projectClaims.push(...submittedClaims.filter(claim =>
-                  !validatedRequirements.objectives.some(objective => objective.sourceText === claim.intent)));
+                projectClaims = bindRegisteredRequirementClaims(validatedRequirements.objectives, submittedClaims);
               } else projectClaims = submittedClaims;
               projectPlanDigest = createHash('sha256').update(JSON.stringify(projectPlan)).digest('hex');
               run.projectPlanStatus = 'accepted';
               run.projectPlanDigest = projectPlanDigest;
-              const additions = [...new Set([...customEntries.map(([scenario]) => scenario), ...claimsInput.map(claim => claim.scenario)])].filter(scenario => !plan.includes(scenario));
+              const additions = [...new Set([...groundedEntries.map(([scenario]) => scenario), ...groundedClaims.map(claim => claim.scenario)])].filter(scenario => !plan.includes(scenario));
               plan = [...plan, ...additions];
+              }
             } else run.projectPlanStatus = 'rejected';
           } catch { run.projectPlanStatus = 'rejected'; projectClaims = []; }
         }
@@ -343,6 +373,7 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
       for (const list of [raw.page?.pageErrors, raw.page?.consoleErrors, (raw.page?.resourceErrors ?? []).filter(isProjectResourceError)]) for (const item of list ?? []) errorSet.add(String(item).slice(0, 300));
       run.scenarios[id] = {
         snaps: (raw.snaps ?? []).slice(0, 12).map(snap => ({ label: String(snap?.label ?? '').slice(0, 32), state: snap?.state && typeof snap.state === 'object' ? snap.state : null })),
+        ...(raw.boundModels && typeof raw.boundModels === 'object' ? { boundModels: raw.boundModels } : {}),
         shots: (raw.shots ?? []).filter(safeLabel).map(label => ({ label, sha256: null })),
         arranged: raw.arranged === true, arrangeResults: raw.arrangeResults ?? {}, trace: (raw.trace ?? []).slice(0, 60).map(String),
         ...(raw.runtime && typeof raw.runtime === 'object' ? { runtime: { frames: Number.isSafeInteger(raw.runtime.frames) ? raw.runtime.frames : 0, maxGapMs: Number.isFinite(raw.runtime.maxGapMs) ? raw.runtime.maxGapMs : null, viewport: { w: Number(raw.runtime.viewport?.w) || 0, h: Number(raw.runtime.viewport?.h) || 0 }, input: { keyDown: Number.isSafeInteger(raw.runtime.input?.keyDown) ? raw.runtime.input.keyDown : 0, keyUp: Number.isSafeInteger(raw.runtime.input?.keyUp) ? raw.runtime.input.keyUp : 0 }, canvases: (Array.isArray(raw.runtime.canvases) ? raw.runtime.canvases : []).slice(0, 4).map(item => ({ width: Number(item?.width) || 0, height: Number(item?.height) || 0, visible: item?.visible === true, inViewport: item?.inViewport === true })) } } : {}),
@@ -376,17 +407,14 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
     emit({ type: 'gameplay.playtest_scenario_completed', scenario: id, index: index + 1, count: plan.length, ok: !run.scenarios[id].error });
   }
   if (validatedRequirements && projectClaims.length === 0) {
-    projectClaims = validatedRequirements.objectives.map(objective => ({
-      id: objective.id, label: objective.outcome, intent: objective.sourceText,
-      scenario: '__requirement_not_planned__', assertion: { op: 'exists', path: '__missing__' }
-    }));
+    projectClaims = validatedRequirements.objectives.map(uncoveredRequirementClaim);
   }
   run.requirementContractDigest = validatedRequirements?.digest ?? null;
   run.requirementIds = validatedRequirements?.objectives.map(row => row.id) ?? [];
   run.requirementCount = validatedRequirements?.objectives.length ?? 0;
   run.requirementCoveredCount = validatedRequirements
-    ? validatedRequirements.objectives.filter(objective => projectClaims.some(claim =>
-      claim.id === objective.id && claim.scenario !== '__requirement_not_planned__')).length : 0;
+    ? validatedRequirements.objectives.filter((objective, index) =>
+      registeredRequirementCovered(objective, projectClaims[index])).length : 0;
   run.pageErrors = [...errorSet].slice(0, 12);
   run.renderedVisuals = await inspectRenderedFrames(frames);
   const ledger = evaluateClaimLedger({ claims, projectClaims, run, artifactDigest, inspectedAt: now() });

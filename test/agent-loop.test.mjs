@@ -2081,3 +2081,59 @@ test('a resumed checkpoint reattaches persisted tool images',async()=>{
  await runAgent({...base,policy:runPolicy({maxSteps:3}),model:{complete:async({messages})=>{seen=messages;return {kind:'final',text:'Done.'};}}});
  assert.ok(seen?.some(message=>Array.isArray(message.content)&&message.content.some(part=>part.type==='input_image')));
 });
+
+test('denial after preflight compaction actually shrinks tool history without repeating writes', async () => {
+  let writes = 0;
+  const registry = new ToolRegistry().register({
+    name: 'write_probe', description: 'Save once', risk: 'write',
+    execute: async () => { writes++; return { summary: 'evidence'.repeat(800) }; }
+  });
+  const views = [];
+  const result = await runAgent({
+    runId: 'post-fit-denial', goal: 'Save test evidence once', registry, authorizeTool: allow, answerPolicy,
+    policy: runPolicy({ maxSteps: 3, maxModelRetries: 1 }),
+    model: {
+      budgetFit: async ({messages}) => ({ remainingMicroUsd: 593800,
+        minimumMicroUsd: messages.some(m => m.role === 'tool') ? 610000 : 10000 }),
+      complete: async ({ messages }) => {
+        const tool = messages.find(m => m.role === 'tool');
+        if (!tool) return { kind: 'tool_calls', calls: [{ id: 'save-1', name: 'write_probe', arguments: {} }] };
+        views.push(tool);
+        if (views.length === 1) throw Object.assign(new Error('COST_CEILING_EXCEEDED'), {
+          code: 'COST_CEILING_EXCEEDED', safeContextRetry: true, reservationReason: 'MISSION_COST_CEILING_EXCEEDED',
+          budget: { remainingMicroUsd: 593800 }, requestedMicroUsd: 651800
+        });
+        return { kind: 'final', text: 'Saved once.' };
+      }
+    }
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(writes, 1);
+  assert.equal(views.length, 2);
+  assert.equal(views[1].toolCallId, views[0].toolCallId);
+  assert.ok(views[1].content.length < views[0].content.length);
+  assert.equal(result.receipts.find(row => row.name === 'write_probe').output.summary.length, 6400);
+});
+
+test('a compact schema alone never authorizes another identical reservation attempt', async () => {
+  let calls = 0;
+  const registry = new ToolRegistry();
+  for (let i = 0; i < 20; i++) registry.register({ name: 'probe_' + i, risk: 'read', description: 'Probe', execute: async () => ({}) });
+  const result = await runAgent({
+    runId: 'identical-budget-fit', goal: 'Inspect the current tools', registry, authorizeTool: allow, answerPolicy,
+    policy: runPolicy({ maxSteps: 2, maxModelRetries: 2 }),
+    model: {
+      inputUpperBound: () => 81000,
+      complete: async () => {
+        calls++;
+        throw Object.assign(new Error('COST_CEILING_EXCEEDED'), {
+          code: 'COST_CEILING_EXCEEDED', safeContextRetry: true, reservationReason: 'MISSION_COST_CEILING_EXCEEDED',
+          budget: { remainingMicroUsd: 593800 }, requestedMicroUsd: 651800
+        });
+      }
+    }
+  });
+  assert.equal(calls, 1);
+  assert.equal(result.reason, 'COST_CEILING_EXCEEDED');
+  assert.equal(result.budgetDetails.requestedMicroUsd, 651800);
+});

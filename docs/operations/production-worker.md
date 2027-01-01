@@ -10,9 +10,12 @@ This file is the operational source of truth for the production Worker identity.
 - Wrangler script name: `nyaninja-repair-control`
 - Entrypoint: `src/runner/worker.mjs`
 - Production custom domain: `nyaninja.cryptchat.chat`
+- Declared artifact custom domain: `artifacts.cryptchat.chat` (same Worker)
 - Cloudflare environment: `production`
 
 The Cloudflare script name is a legacy operational identifier, not a separate agent or product. This Worker is NyaNinja. The production domain is attached directly to this script.
+
+Generated games and workspace previews run on `artifacts.cryptchat.chat`, a second custom domain of this same Worker. Studio stays on `nyaninja.cryptchat.chat`. The 2026-12-31 deploy of `367e4bde` attached that custom domain through `wrangler.jsonc`: Cloudflare lists the hostname on `nyaninja-repair-control`, the zone holds a proxied DNS record, and public DNS resolves. Do not add a dashboard-only DNS record as a substitute. Godot artifact HTML is served with the isolated Godot CSP (`wasm-unsafe-eval`, `worker-src 'self' blob:`) and still keeps path-scoped `connect-src` / `img-src`.
 
 ## Related Worker — keep separate
 

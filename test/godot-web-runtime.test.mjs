@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGodotBrowserRuntimeProfile, validateGodotWebExport } from '../src/adapters/game/godot-web-runtime.mjs';
+import { createGodotBrowserRuntimeProfile, godotArtifactServingCsp, isGodotWebArtifactManifest, validateGodotWebExport } from '../src/adapters/game/godot-web-runtime.mjs';
 
 const files = [
   { path: 'index.html', size: 4096 },
@@ -41,6 +41,26 @@ test('creates an isolated browser profile on a dedicated origin', () => {
   assert.match(profile.responseHeaders['Content-Security-Policy'], /frame-ancestors https:\/\/studio\.example\.com/);
   assert.throws(() => createGodotBrowserRuntimeProfile({ runtimeOrigin: 'https://studio.example.com', studioOrigin: 'https://studio.example.com' }), /GODOT_RUNTIME_ORIGIN_NOT_ISOLATED/);
   assert.throws(() => createGodotBrowserRuntimeProfile({ runtimeOrigin: 'http://games.example.net', studioOrigin: 'https://studio.example.com' }), /GODOT_RUNTIME_HTTPS_REQUIRED/);
+});
+
+test('Godot artifact serving CSP keeps Wasm workers and does not widen egress', () => {
+  assert.equal(isGodotWebArtifactManifest({ files: [
+    { path: 'dist/index.html' }, { path: 'dist/index.wasm' }, { path: 'dist/index.pck' }
+  ] }), true);
+  assert.equal(isGodotWebArtifactManifest({ files: [{ path: 'dist/index.html' }, { path: 'dist/game.js' }] }), false);
+  const csp = godotArtifactServingCsp({
+    runtimeOrigin: 'https://artifacts.example',
+    studioOrigin: 'https://studio.example',
+    artifactBaseUrl: 'https://artifacts.example/v1/projects/' + 'a'.repeat(32) + '/artifacts/' + 'b'.repeat(64) + '/dist/'
+  });
+  assert.match(csp, /'wasm-unsafe-eval'/);
+  assert.match(csp, /worker-src 'self' blob:/);
+  assert.equal(csp.includes("'unsafe-eval'"), false);
+  assert.equal(/(?:^|[\s;])https:(?:[\s;]|$)/.test(csp), false);
+  assert.equal(/\bconnect-src 'self'/.test(csp), false);
+  assert.equal(/\bimg-src[^;]*'self'/.test(csp), false);
+  assert.match(csp, /form-action 'none'/);
+  assert.match(csp, /frame-ancestors https:\/\/studio\.example/);
 });
 
 import { Script } from 'node:vm';

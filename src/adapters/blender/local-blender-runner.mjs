@@ -6,7 +6,9 @@ import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
 import { redactSensitiveText } from '../../core/secret-redaction.mjs';
+import { blenderResultBoundToRequest } from '../../core/blender-operations.mjs';
 
 const DIAGNOSTIC_LIMIT = 6000;
 
@@ -107,7 +109,12 @@ export function createLocalBlenderRunner({
       }
       const requestPath = path.join(root, 'assets/application/request.json');
       const resultPath = path.join(root, 'assets/application/result.json');
-      await writeFile(requestPath, JSON.stringify(request));
+      const requestId = typeof request?.requestId === 'string' && request.requestId ? request.requestId : randomUUID();
+      const boundRequest = { ...request, requestId };
+      const encoded = JSON.stringify(boundRequest);
+      const requestSha256 = createHash('sha256').update(encoded).digest('hex');
+      await writeFile(requestPath, encoded);
+      await writeFile(resultPath, '');
       const ran = await runProcess(blenderBin, [
         '--background', '--factory-startup', '--python-exit-code', '1',
         '--python', scriptPath, '--',
@@ -125,7 +132,11 @@ export function createLocalBlenderRunner({
       if (!(await exists(resultPath))) {
         return { status: 'unknown', reason: 'BLENDER_RESULT_UNBOUND', terminal: ran };
       }
-      const parsed = JSON.parse(await readFile(resultPath, 'utf8'));
+      let parsed = null;
+      try { parsed = JSON.parse(await readFile(resultPath, 'utf8')); } catch { parsed = null; }
+      if (!blenderResultBoundToRequest(parsed, { requestId, requestSha256 })) {
+        return { status: 'unknown', reason: 'BLENDER_RESULT_UNBOUND', terminal: ran };
+      }
       return { status: 'ok', result: parsed, terminal: ran };
     },
     async readBytes(relativePath) {

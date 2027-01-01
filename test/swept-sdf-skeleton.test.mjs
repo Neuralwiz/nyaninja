@@ -104,7 +104,11 @@ test('a fused primitive assembly can stay connected and still hit a representati
       requirements: BODY,
       blenderAvailable: true,
       constructionMethods: library.list(),
-      environmentDigest: ENV
+      environmentDigest: ENV,
+      partSituations: {
+        body: situationFromMeasurement({ object: 'body', hardTransition: true }),
+        arm: situationFromMeasurement({ object: 'arm', hardTransition: true })
+      }
     }).parts
   });
   assert.equal(fused.operations.some(item => item.op === 'add_sdf_mesh'), true);
@@ -210,7 +214,11 @@ test('swept SDF beats fused primitives on the same brief without erasing form de
       requirements: BODY,
       blenderAvailable: true,
       constructionMethods: fusedLib.list(),
-      environmentDigest: ENV
+      environmentDigest: ENV,
+      partSituations: {
+        body: situationFromMeasurement({ object: 'body', hardTransition: true }),
+        arm: situationFromMeasurement({ object: 'arm', hardTransition: true })
+      }
     }).parts
   });
   const swept = compileConstructionOperations({

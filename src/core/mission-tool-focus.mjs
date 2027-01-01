@@ -138,7 +138,7 @@ export function formatMissionDecisionView(rankingResult, { exposed = [] } = {}) 
 const ACTION_BOOST = Object.freeze({
   diagnose: new Set([
     'github_diagnose_source', 'github_inspect_public_source', 'github_inspect_source',
-    'workspace_search', 'workspace_read_file', 'workspace_list_files', 'product_source_checkout',
+    'workspace_search', 'workspace_read_file', 'workspace_list_files', 'mission_read_diagnostics', 'product_source_checkout',
     'secrets_list', 'ops_http', 'cloudflare_ops'
   ]),
   verify: new Set(['project_build', 'terminal_exec', 'github_writeback_verify', 'mission_requirement_status', 'ops_http', 'cloudflare_ops']),

@@ -107,3 +107,80 @@ test('candidates can be scored by measured coverage and lost features', () => {
   assert.equal(lost['feature:Body:lost'], 1);
   assert.equal(judgeCandidate(scored, lost).feasible, false);
 });
+
+test('incomplete ranking evidence cannot select a winner in either input order', () => {
+  const scored = normalizeConstructionExperiment({
+    candidates: [{ id: 'a', parameters: { r: 1 } }, { id: 'b', parameters: { r: 2 } }],
+    objective: { metric: 'size:Body:z', direction: 'minimize' },
+    tieBreakers: [{ metric: 'cost:Body:vertices', direction: 'minimize' }]
+  });
+  const a = { id: 'a', feasible: true, metrics: { 'size:Body:z': 1, 'cost:Body:vertices': null } };
+  const b = { id: 'b', feasible: true, metrics: { 'size:Body:z': 1, 'cost:Body:vertices': 10 } };
+  assert.equal(selectCandidate(scored, [a, b]), null);
+  assert.equal(selectCandidate(scored, [b, a]), null);
+  a.metrics['cost:Body:vertices'] = 20;
+  assert.equal(selectCandidate(scored, [a, b]).id, 'b');
+  assert.equal(selectCandidate(scored, [b, a]).id, 'b');
+});
+
+test('missing defect and structural observations are not zero defects', () => {
+  const metrics = ['structure:unsatisfied', 'visual:defects'].map(metric => {
+    const [kind, a] = metric.split(':');
+    return { metric, kind, a };
+  });
+  assert.deepEqual(measureCandidate(metrics, {
+    verification: { status: 'passed' }, visual: { status: 'measured' }
+  }), { 'structure:unsatisfied': null, 'visual:defects': null });
+  assert.deepEqual(measureCandidate(metrics, {
+    verification: { status: 'passed', unsatisfied: [], missing: [] },
+    visual: { status: 'measured', defects: [] }
+  }), { 'structure:unsatisfied': 0, 'visual:defects': 0 });
+});
+
+test('unmeasured invariants are distinguished from measured violations', () => {
+  const unknown = judgeCandidate(plan, { 'size:Body:z': 2 });
+  assert.equal(unknown.reason, 'INVARIANT_UNMEASURED');
+  assert.deepEqual(unknown.missingMetrics, ['topology:Body:closed']);
+  const failed = judgeCandidate(plan, { 'size:Body:z': 2, 'topology:Body:closed': 0 });
+  assert.equal(failed.reason, 'INVARIANT_VIOLATED:topology:Body:closed');
+});
+
+test('experiments support authored categorical strategies without predefined method names', () => {
+  const experiment = normalizeConstructionExperiment({
+    candidates: [
+      { id: 'a', parameters: { strategy: 'authored-field', adaptive: true } },
+      { id: 'b', parameters: { strategy: 'authored-sweep', adaptive: false } }
+    ],
+    objective: { metric: 'result:error', direction: 'minimize' }
+  });
+  const source = 'result = solve(inputs)';
+  const operations = [{ op: 'run_isolated_script', args: { source } }];
+  for (const candidate of experiment.candidates) {
+    const [bound] = bindCandidateOperations(operations, candidate.parameters);
+    assert.deepEqual(bound.args.inputs, candidate.parameters);
+    assert.equal(bound.args.source, source);
+  }
+  assert.throws(() => normalizeConstructionExperiment({
+    ...experiment, candidates: [{ id: 'a', parameters: { strategy: {} } }, experiment.candidates[1]]
+  }), /CANDIDATES_INVALID/);
+});
+
+test('equally measured candidates have a reproducible selection independent of trial order', () => {
+  const metrics = { 'size:Body:z': 2, 'topology:Body:closed': 1 };
+  const a = { id: 'a', metrics, ...judgeCandidate(plan, metrics) };
+  const b = { id: 'b', metrics, ...judgeCandidate(plan, metrics) };
+  assert.equal(selectCandidate(plan, [a, b]).id, 'a');
+  assert.equal(selectCandidate(plan, [b, a]).id, 'a');
+});
+
+test('distance metrics require two distinct objects and match the exact unordered pair', () => {
+  assert.throws(() => normalizeConstructionExperiment({
+    ...plan, objective: { metric: 'distance:Body:Body', direction: 'minimize' }
+  }), /CANDIDATE_METRIC_INVALID/);
+  const metric = { metric: 'distance:Body:Arm', kind: 'distance', a: 'Body', b: 'Arm' };
+  const geometry = { pairs: [
+    { kind: 'non_penetration', a: 'Body', b: 'Leg', distance: 0 },
+    { kind: 'non_penetration', a: 'Arm', b: 'Body', distance: 0.25 }
+  ] };
+  assert.equal(measureCandidate([metric], { geometry })[metric.metric], 0.25);
+});

@@ -28,11 +28,16 @@ function isReadOnlyCheckoutInspection(input) {
 
 export function mutationPaths(receipt) {
   const output = receipt?.output ?? {};
-  if (typeof output.path === 'string') return [output.path];
-  if (Array.isArray(output.files)) return output.files.map(file => file?.path).filter(path => typeof path === 'string');
-  const saved = receipt?.output?.workspaceSync?.saved;
-  if (Array.isArray(saved)) return saved.map(item => typeof item === 'string' ? item : item?.path).filter(path => typeof path === 'string');
-  return [];
+  const paths = new Set();
+  const add = item => {
+    const path = typeof item === 'string' ? item : item?.path;
+    if (typeof path === 'string' && path.length) paths.add(path);
+  };
+  add(output.path);
+  for (const entries of [output.files, output.workspaceSync?.saved, output.workspaceSync?.deleted]) {
+    if (Array.isArray(entries)) for (const item of entries) add(item);
+  }
+  return [...paths];
 }
 
 /** npm/HTML/Godot builds are required only when a mutation touched a build target, or paths are unknown. */
@@ -49,9 +54,10 @@ export function projectMutation(receipt) {
   if (receipt?.kind !== 'tool') return false;
   // A timed-out write may have reached durable storage. Do not certify the old build.
   if (receipt.status === 'unknown') return WRITE_TOOLS.has(receipt.name) ||
-    ['workspace_apply_edits', 'workspace_edit_file', 'terminal_exec', 'game_register_requirements',
+    ['chat_asset_bind', 'workspace_apply_edits', 'workspace_edit_file', 'terminal_exec', 'game_register_requirements',
       'product_source_save_patch'].includes(receipt.name);
   if (receipt.status !== 'ok') return false;
+  if (receipt.name === 'chat_asset_bind') return receipt.output?.mutation ?? Boolean(receipt.output?.bind);
   if (receipt.name === 'game_register_requirements') return receipt.output?.status === 'registered';
   if (receipt.name === 'product_source_save_patch') return receipt.output?.status === 'saved';
   const output = receipt.output ?? {};
@@ -211,7 +217,8 @@ export function summarizeProjectOutcome(receipts, goal = '', { workspaceRevision
       reason: 'PROJECT_ARTIFACT_EVIDENCE_MISMATCH', gameplayStatus: 'not_run' };
   }
   const builtRevision = build.artifactManifest.workspaceRevision ?? build.workspaceRevision;
-  if (rows.slice(buildIndex + 1).some(projectMutation) ||
+  if (!Number.isSafeInteger(builtRevision) || builtRevision < 0 ||
+      rows.slice(buildIndex + 1).some(projectMutation) ||
       (workspaceRevision !== undefined && (!Number.isSafeInteger(workspaceRevision) || workspaceRevision !== builtRevision)) ||
       (build.workspaceRevision != null && build.workspaceRevision !== builtRevision) ||
       (assetInventoryDigest !== undefined && (!/^[a-f0-9]{64}$/.test(assetInventoryDigest ?? '') ||

@@ -1,7 +1,45 @@
 import { createHash } from "node:crypto";
 
 const DEFAULT_TTL_MS = 12 * 60 * 60 * 1000;
-const SECRET_QUERY = /token|secret|password|passwd|auth|session|key/i;
+const SECRET_QUERY = /token|secret|password|passwd|auth|session|key|code|grant/i;
+const RESUME_PATH_DECODE_LIMIT = 4;
+
+/** Decode a resume path until it stops changing. Leftover escapes stay rejected. */
+function decodeResumePath(pathname) {
+  let path = String(pathname ?? "");
+  for (let step = 0; step < RESUME_PATH_DECODE_LIMIT; step += 1) {
+    if (!path.includes("%")) return path;
+    let next;
+    try { next = decodeURIComponent(path); }
+    catch { return null; }
+    if (next === path) return null;
+    path = next;
+  }
+  return path.includes("%") ? null : path;
+}
+
+function canonicalResumePath(pathname) {
+  const decoded = decodeResumePath(String(pathname ?? "").replace(/\\/g, "/"));
+  if (decoded == null) return null;
+  const parts = [];
+  for (const part of decoded.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      parts.pop();
+      continue;
+    }
+    parts.push(part);
+  }
+  return "/" + parts.join("/");
+}
+
+function signedCapabilityPath(path) {
+  // Old signed routes put a bearer capability after the digest or preview-file.
+  // Clean grant-cookie URLs keep the file path there and must remain resumable.
+  return /\/v1\/projects\/[^/]+\/artifacts\/[a-f0-9]{64}\/(?:[A-Za-z0-9_-]{43}|[^/]*\.[^/]+)(?:\/|$)/i.test(path) ||
+    /\/v1\/projects\/[^/]+\/preview-file\/[A-Za-z0-9_-]{43}(?:\/|$)/i.test(path) ||
+    /\/v1\/projects\/[^/]+\/(?:artifact-launch|preview-launch)(?:\/|$)/i.test(path);
+}
 
 function validFence(fence) {
   return fence && typeof fence.projectId === "string" && /^[a-f0-9]{32}$/.test(fence.projectId) &&
@@ -26,6 +64,10 @@ export function normalizeBrowserResumeUrl(value) {
   try {
     const url = new URL(String(value ?? ""));
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
+    // Signed NyaNinja artifact/preview URLs contain bearer capabilities in the path.
+    // They expire far sooner than this store's mission-resume TTL and must not persist.
+    const path = canonicalResumePath(url.pathname);
+    if (!path || signedCapabilityPath(path)) return null;
     url.hash = "";
     for (const key of [...url.searchParams.keys()]) {
       if (SECRET_QUERY.test(key)) url.searchParams.delete(key);

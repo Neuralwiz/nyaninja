@@ -138,10 +138,10 @@ const extendedWave = extendPlan([
   }
 ]);
 
-function completedState(resultDigest) {
+function completedState(resultDigest, artifactDigest = resultDigest) {
   return {
     status: 'completed',
-    result: { sha256: resultDigest },
+    result: { sha256: artifactDigest, artifactDigest },
     resultDigest,
     verification: { status: 'passed', evaluatorDigest: 'e'.repeat(64) }
   };
@@ -150,15 +150,16 @@ function completedState(resultDigest) {
 test('plan extension keeps required-task receipts from the previous plan digest', () => {
   const apiDigest = 'a'.repeat(64);
   const uiDigest = 'b'.repeat(64);
+  const sharedArtifact = 'f'.repeat(64);
   const previous = composeCompositeDeliveryManifest({
     compiledPlan: firstWave,
-    taskStates: { 'write-api': completedState(apiDigest) }
+    taskStates: { 'write-api': completedState(apiDigest, sharedArtifact) }
   });
   const current = composeCompositeDeliveryManifest({
     compiledPlan: extendedWave,
     taskStates: {
-      'write-api': completedState(apiDigest),
-      'write-ui': completedState(uiDigest)
+      'write-api': completedState(apiDigest, sharedArtifact),
+      'write-ui': completedState(uiDigest, sharedArtifact)
     }
   });
   assert.equal(previous.ok, true);
@@ -175,7 +176,7 @@ test('plan extension keeps required-task receipts from the previous plan digest'
       input: { planDigest: firstWave.planDigest, requiredTaskIds: previous.manifest.requiredTaskIds },
       output: {
         status: 'passed', resultDigest: previous.manifest.digest,
-        deliveryDigest: previous.manifest.digest, manifest: previous.manifest
+        deliveryDigest: previous.manifest.finalArtifactDigest, manifest: previous.manifest
       }
     },
     {
@@ -185,11 +186,15 @@ test('plan extension keeps required-task receipts from the previous plan digest'
       output: { verification: 'passed', resultDigest: uiDigest }
     },
     {
+      kind: 'tool', name: 'project_build', status: 'ok',
+      output: { status: 'passed', artifactDigest: sharedArtifact, deliveryDigest: sharedArtifact }
+    },
+    {
       kind: 'verification', name: 'independent.composite_delivery', status: 'passed',
       input: { planDigest: extendedWave.planDigest, requiredTaskIds: current.manifest.requiredTaskIds },
       output: {
         status: 'passed', resultDigest: current.manifest.digest,
-        deliveryDigest: current.manifest.digest, manifest: current.manifest
+        deliveryDigest: current.manifest.finalArtifactDigest, manifest: current.manifest
       }
     }
   ];
@@ -212,7 +217,8 @@ test('plan extension keeps required-task receipts from the previous plan digest'
   assert.equal(outcome.scopeConflicts.includes('plan'), false);
   assert.equal(outcome.compositeDelivery, true);
   assert.equal(outcome.outcomeVerification, 'passed');
-  assert.equal(outcome.resultDigest, current.manifest.digest);
+  assert.equal(outcome.resultDigest, sharedArtifact);
+  assert.notEqual(outcome.resultDigest, current.manifest.digest);
 });
 
 test('a superseded plan cannot verify the current committed plan', () => {

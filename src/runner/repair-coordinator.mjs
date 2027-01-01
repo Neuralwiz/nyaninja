@@ -16,9 +16,11 @@ import { createDurableObjectProjectAssetStore } from '../core/durable-object-pro
 import { createDurableObjectRunnerArtifactStore } from './durable-object-runner-artifact-store.mjs';
 import { createDurableObjectGameAssetBudgetStore } from '../core/durable-object-game-asset-budget-store.mjs';
 import { createDurableObjectMissionCostBudgetStore } from '../core/durable-object-mission-cost-budget-store.mjs';
+import { createDurableObjectChatStartDiagnosticStore } from '../core/durable-object-chat-start-diagnostic-store.mjs';
 import { createDurableObjectMissionWorkBudgetStore } from '../core/durable-object-mission-work-budget-store.mjs';
 import { createDurableObjectMissionAttachmentStore } from '../core/durable-object-mission-attachment-store.mjs';
 import { createDurableObjectProjectMemoryStore } from '../core/project-memory.mjs';
+import { createDurableObjectContinuityStore } from '../core/cognitive-continuity.mjs';
 import { createDurableObjectFinanceStore } from '../core/durable-object-finance-store.mjs';
 import { financeWatchDue, nextFinanceAlarmAt } from '../core/finance-review.mjs';
 import { runProjectFinanceReview } from '../tools/finance-review.mjs';
@@ -154,6 +156,7 @@ export class RepairCoordinator extends DurableObject {
       storage: ctx.storage,
       budgetMicroUsd: Math.round(configuredMissionCostBudgetUsd * 1_000_000)
     });
+    this.chatStartDiagnosticStore = createDurableObjectChatStartDiagnosticStore({ storage: ctx.storage });
     const configuredMissionWorkBudgetUnits = env.MISSION_COMPUTE_WORK_BUDGET_UNITS == null
       ? 25_000_000 : Number(env.MISSION_COMPUTE_WORK_BUDGET_UNITS);
     if (!Number.isSafeInteger(configuredMissionWorkBudgetUnits) ||
@@ -194,6 +197,7 @@ export class RepairCoordinator extends DurableObject {
       verifierBindings: missionBindingsFromEnvironment(env, 'MISSION_TASK_VERIFIER_BINDINGS_JSON')
     });
     this.projectMemoryStore = createDurableObjectProjectMemoryStore({ storage: ctx.storage, prefix: 'nyaninja:project-memory:' });
+    this.continuityStore = createDurableObjectContinuityStore({ storage: ctx.storage, prefix: 'nyaninja:continuity:' });
     this.financeStore = createDurableObjectFinanceStore({ storage: ctx.storage });
     this.missionTaskStore = createDurableObjectMissionTaskStore({ storage: ctx.storage, prefix: 'nyaninja:mission-tasks:', requireMissionFence: true });
     this.missionRunLeaseStore = createDurableObjectMissionRunLeaseStore({ storage: ctx.storage, prefix: 'nyaninja:mission-run-lease:', leaseMs: 2 * 60_000 });
@@ -747,6 +751,9 @@ export class RepairCoordinator extends DurableObject {
   getJob(jobId) { return this.bridge.getJob(jobId); }
   getMissionRecoverySnapshot(input) { return this.bridge.getMissionRecoverySnapshot(input); }
   authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }
+  matchesProjectAccess(input) { return this.projectOwnerAccessStore.matches(input); }
+  recordChatStartDiagnostic(input) { return this.chatStartDiagnosticStore.record(input); }
+  listChatStartDiagnostics() { return this.chatStartDiagnosticStore.list(); }
   mintDelegatedAgentGrant(input) { return this.delegatedAgentGrantStore.mint(input); }
   authorizeDelegatedAgentGrant(input) { return this.delegatedAgentGrantStore.authorize(input); }
   recordDelegatedAgentGrantSpend(input) { return this.delegatedAgentGrantStore.recordSpend(input); }
@@ -884,6 +891,9 @@ export class RepairCoordinator extends DurableObject {
   rotateProjectSecrets(input) { return this.projectSecretVault.rotateProjectSecrets(input); }
   issueProjectPreviewCapability(input) { return this.projectOwnerAccessStore.issuePreviewCapability(input); }
   authorizeProjectPreviewCapability(input) { return this.projectOwnerAccessStore.authorizePreviewCapability(input); }
+  issueRuntimeLaunch(input) { return this.projectOwnerAccessStore.issueRuntimeLaunch(input); }
+  consumeRuntimeLaunch(input) { return this.projectOwnerAccessStore.consumeRuntimeLaunch(input); }
+  authorizeRuntimeGrant(input) { return this.projectOwnerAccessStore.authorizeRuntimeGrant(input); }
   createWorkspaceExecutionSnapshot() { return this.projectWorkspaceStore.createExecutionSnapshot(); }
   readWorkspaceExecutionSnapshot({ snapshotId } = {}) { return this.projectWorkspaceStore.readExecutionSnapshot({ snapshotId }); }
   async readWorkspaceExecutionSnapshotForRunner(input) {
@@ -1064,6 +1074,12 @@ export class RepairCoordinator extends DurableObject {
   pinProjectMemory(input) { return this.projectMemoryStore.pin(input); }
   forgetProjectMemory(input) { return this.projectMemoryStore.forget(input); }
 
+  recordContinuityCheckpoint(input) { return this.continuityStore.recordCheckpoint(input); }
+  getContinuityCheckpoint(input) { return this.continuityStore.getCheckpoint(input); }
+  listContinuityCheckpoints(input) { return this.continuityStore.listCheckpoints(input); }
+  isContinuityMissionTombstoned(input) { return this.continuityStore.isTombstoned(input); }
+  clearDerivedContinuityCache(input) { return this.continuityStore.clearDerivedCache(input); }
+
   /**
    * The owner deletes a conversation for real. Everything that exists only because of this Mission goes:
    * its events and messages, what was learned only from it (project memory records it sourced), attached images (metadata and R2 bytes), owner permits, task rows, the
@@ -1101,6 +1117,9 @@ export class RepairCoordinator extends DurableObject {
     erased.permits = (await this.ownerPermitStore.eraseMission({ projectId, missionId })).erased;
     erased.tasks = (await this.missionTaskStore.eraseMission({ projectId, missionId })).erased;
     erased.memories = (await this.projectMemoryStore.eraseMission({ projectId, missionId })).erased;
+    const continuityErased = await this.continuityStore.eraseMission({ projectId, missionId, now });
+    erased.continuityCheckpoints = continuityErased.erased;
+    erased.continuityRelations = continuityErased.relationsRemoved;
     if (this.assetBucket) {
       const attachments = await this.missionAttachmentStoreFor(projectId).eraseMission({ missionId });
       erased.attachments = attachments.erased;
@@ -1138,6 +1157,7 @@ export class RepairCoordinator extends DurableObject {
   reserveMissionModelCost(input) { return this.missionModelCostBudgetStore.reserve(input); }
   settleMissionModelCost(input) { return this.missionModelCostBudgetStore.settle(input); }
   capMissionModelCostBudget(input) { return this.missionModelCostBudgetStore.cap(input); }
+  authorizeMissionModelCostBudget(input) { return this.missionModelCostBudgetStore.authorize(input); }
   getMissionModelCostBudget(input) { return this.missionModelCostBudgetStore.get(input); }
   continueMissionModelCostBudget(input) { return this.missionModelCostBudgetStore.continueOwnerRun(input); }
   reserveMissionComputeWork(input) { return this.missionComputeWorkBudgetStore.reserve(input); }

@@ -144,11 +144,19 @@ export function boundModelRuntimeSource(binding = {}) {
     '    return Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");\n' +
     '  }\n' +
     '  function loadOne(spec) {\n' +
-    '    var path = String(spec.path || "").replace(/^public\\//, "");\n' +
-    '    var row = { assetId: spec.assetId, path: path, sha256: spec.sha256, gameObjectId: spec.gameObjectId, loaded: false, status: "not_run" };\n' +
+    '    var requested = String(spec.path || "");\n' +
+    '    var stripped = requested.replace(/^public\\//, "");\n' +
+    '    var path = requested;\n' +
+    '    var row = { assetId: spec.assetId, path: path, sha256: spec.sha256, gameObjectId: spec.gameObjectId, loaded: false, instantiated: false, status: "not_run" };\n' +
     '    state.models.push(row);\n' +
-    '    return fetch(path, { cache: "no-store" }).then(function (res) {\n' +
-    '      if (!res.ok) throw new Error("BOUND_MODEL_FETCH_FAILED");\n' +
+    '    return fetch(requested, { cache: "no-store" }).then(function (res) {\n' +
+    '      if (res && res.ok) { row.path = requested; return res; }\n' +
+    '      if (stripped && stripped !== requested) return fetch(stripped, { cache: "no-store" }).then(function (fallback) {\n' +
+    '        if (fallback && fallback.ok) { row.path = stripped; return fallback; }\n' +
+    '        throw new Error("BOUND_MODEL_FETCH_FAILED");\n' +
+    '      });\n' +
+    '      throw new Error("BOUND_MODEL_FETCH_FAILED");\n' +
+    '    }).then(function (res) {\n' +
     '      return res.arrayBuffer();\n' +
     '    }).then(function (buf) {\n' +
     '      var bytes = new Uint8Array(buf);\n' +
@@ -159,6 +167,10 @@ export function boundModelRuntimeSource(binding = {}) {
     '        row.loaded = true;\n' +
     '        row.status = "loaded";\n' +
     '        row.bytes = bytes.length;\n' +
+    '        row.buffer = bytes;\n' +
+    '        row.instantiated = false;\n' +
+    '        row.sceneAttached = false;\n' +
+    '        row.meshCount = 0;\n' +
     '        return row;\n' +
     '      });\n' +
     '    }).catch(function (error) {\n' +
@@ -168,6 +180,512 @@ export function boundModelRuntimeSource(binding = {}) {
     '      throw error;\n' +
     '    });\n' +
     '  }\n' +
+    '  function u32(bytes, offset) {\n' +
+    '    return (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0;\n' +
+    '  }\n' +
+    '  function parseGlbMeshes(bytes) {\n' +
+    '    try {\n' +
+    '      if (!bytes || bytes.length < 28) return [];\n' +
+    '      var jsonLen = u32(bytes, 12);\n' +
+    '      if (u32(bytes, 16) !== 0x4e4f534a || jsonLen < 2 || 20 + jsonLen > bytes.length) return [];\n' +
+    '      var json = "";\n' +
+    '      for (var i = 0; i < jsonLen; i++) json += String.fromCharCode(bytes[20 + i]);\n' +
+    '      var doc = JSON.parse(json);\n' +
+    '      var bin = null;\n' +
+    '      var binAt = 20 + jsonLen;\n' +
+    '      if (binAt + 8 <= bytes.length && u32(bytes, binAt + 4) === 0x004e4942) {\n' +
+    '        var binLen = u32(bytes, binAt);\n' +
+    '        if (binAt + 8 + binLen <= bytes.length) bin = bytes.subarray(binAt + 8, binAt + 8 + binLen);\n' +
+    '      }\n' +
+    '      var meshes = [];\n' +
+    '      var list = Array.isArray(doc.meshes) ? doc.meshes : [];\n' +
+    '      for (var m = 0; m < list.length; m++) {\n' +
+    '        var prims = Array.isArray(list[m].primitives) ? list[m].primitives : [];\n' +
+    '        for (var p = 0; p < prims.length; p++) {\n' +
+    '          var positions = readPositions(doc, bin, prims[p] && prims[p].attributes && prims[p].attributes.POSITION);\n' +
+    '          var indices = readIndices(doc, bin, prims[p] && prims[p].indices);\n' +
+    '          if (positions && positions.length >= 9) meshes.push({ mesh: m, positions: positions, vertexCount: positions.length / 3, indices: indices, indexCount: indices ? indices.length : 0, material: Number.isInteger(prims[p] && prims[p].material) ? prims[p].material : null });\n' +
+    '        }\n' +
+    '      }\n' +
+    '      return meshes;\n' +
+    '    } catch (e) { return []; }\n' +
+    '  }\n' +
+    '  function parseGlbDoc(bytes) {\n' +
+    '    try {\n' +
+    '      if (!bytes || bytes.length < 28) return null;\n' +
+    '      var jsonLen = u32(bytes, 12);\n' +
+    '      if (u32(bytes, 16) !== 0x4e4f534a || jsonLen < 2 || 20 + jsonLen > bytes.length) return null;\n' +
+    '      var json = "";\n' +
+    '      for (var i = 0; i < jsonLen; i++) json += String.fromCharCode(bytes[20 + i]);\n' +
+    '      var doc = JSON.parse(json);\n' +
+    '      var bin = null;\n' +
+    '      var binAt = 20 + jsonLen;\n' +
+    '      if (binAt + 8 <= bytes.length && u32(bytes, binAt + 4) === 0x004e4942) {\n' +
+    '        var binLen = u32(bytes, binAt);\n' +
+    '        if (binAt + 8 + binLen <= bytes.length) bin = bytes.subarray(binAt + 8, binAt + 8 + binLen);\n' +
+    '      }\n' +
+    '      return { doc: doc, bin: bin };\n' +
+    '    } catch (e) { return null; }\n' +
+    '  }\n' +
+    '  function pbrDigest(color, metallic, roughness) {\n' +
+    '    var text = JSON.stringify([color, metallic, roughness]);\n' +
+    '    var hash = 2166136261;\n' +
+    '    for (var i = 0; i < text.length; i++) { hash ^= text.charCodeAt(i); hash = Math.imul(hash, 16777619); }\n' +
+    '    return (hash >>> 0).toString(16);\n' +
+    '  }\n' +
+    '  function glbMaterials(doc) {\n' +
+    '    return (Array.isArray(doc && doc.materials) ? doc.materials : []).slice(0, 8).map(function (item, index) {\n' +
+    '      var pbr = item && item.pbrMetallicRoughness || {};\n' +
+    '      var color = Array.isArray(pbr.baseColorFactor) ? pbr.baseColorFactor.slice(0, 4) : [1, 1, 1, 1];\n' +
+    '      var metallic = Number.isFinite(pbr.metallicFactor) ? pbr.metallicFactor : 1;\n' +
+    '      var roughness = Number.isFinite(pbr.roughnessFactor) ? pbr.roughnessFactor : 1;\n' +
+    '      var named = item && typeof item.name === "string" && item.name;\n' +
+    '      return { name: named || ("material-" + index + "-" + pbrDigest(color, metallic, roughness)), color: color, metallic: metallic, roughness: roughness };\n' +
+    '    });\n' +
+    '  }\n' +
+    '  function readFloats(doc, bin, index) {\n' +
+    '    var acc = doc && doc.accessors && doc.accessors[index];\n' +
+    '    var view = acc && doc.bufferViews && doc.bufferViews[acc.bufferView];\n' +
+    '    var comps = acc && acc.type === "SCALAR" ? 1 : acc && acc.type === "VEC3" ? 3 : acc && acc.type === "VEC4" ? 4 : 0;\n' +
+    '    if (!acc || !view || !bin || acc.componentType !== 5126 || !comps || !(acc.count > 0)) return null;\n' +
+    '    var start = (view.byteOffset || 0) + (acc.byteOffset || 0);\n' +
+    '    var stride = view.byteStride || comps * 4;\n' +
+    '    if (start < 0 || start + (acc.count - 1) * stride + comps * 4 > (view.byteOffset || 0) + view.byteLength || (view.byteOffset || 0) + view.byteLength > bin.byteLength) return null;\n' +
+    '    var out = new Float32Array(acc.count * comps);\n' +
+    '    var dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);\n' +
+    '    for (var i = 0; i < acc.count; i++) {\n' +
+    '      var at = start + i * stride;\n' +
+    '      for (var c = 0; c < comps; c++) out[i * comps + c] = dv.getFloat32(at + c * 4, true);\n' +
+    '    }\n' +
+    '    return { data: out, comps: comps, count: acc.count };\n' +
+    '  }\n' +
+    '  function sampleTrack(track, time) {\n' +
+    '    if (!track || !track.times || !track.values) return null;\n' +
+    '    var times = track.times.data;\n' +
+    '    var values = track.values.data;\n' +
+    '    var comps = track.values.comps;\n' +
+    '    var last = track.times.count - 1;\n' +
+    '    if (last < 0) return null;\n' +
+    '    if (time <= times[0]) return Array.prototype.slice.call(values, 0, comps);\n' +
+    '    if (time >= times[last]) return Array.prototype.slice.call(values, last * comps, last * comps + comps);\n' +
+    '    var i = 0;\n' +
+    '    while (i < last && times[i + 1] < time) i += 1;\n' +
+    '    var span = times[i + 1] - times[i];\n' +
+    '    var u = span > 0 ? (time - times[i]) / span : 0;\n' +
+    '    var out = [];\n' +
+    '    for (var c = 0; c < comps; c++) out.push(values[i * comps + c] + (values[(i + 1) * comps + c] - values[i * comps + c]) * u);\n' +
+    '    if (comps === 4) {\n' +
+    '      var n = Math.hypot(out[0], out[1], out[2], out[3]) || 1;\n' +
+    '      out = out.map(function (v) { return v / n; });\n' +
+    '    }\n' +
+    '    return out;\n' +
+    '  }\n' +
+    '  function applyClip(objects, clip, time) {\n' +
+    '    var tracks = clip && Array.isArray(clip.tracks) ? clip.tracks : [];\n' +
+    '    for (var i = 0; i < tracks.length; i++) {\n' +
+    '      var target = objects && objects[tracks[i].node];\n' +
+    '      var sample = sampleTrack(tracks[i], time);\n' +
+    '      if (!target || !sample) continue;\n' +
+    '      if (tracks[i].path === "translation") target.position = sample;\n' +
+    '      else if (tracks[i].path === "rotation") target.rotation = sample;\n' +
+    '      else if (tracks[i].path === "scale") target.scale = sample;\n' +
+    '    }\n' +
+    '  }\n' +
+    '  function clipDuration(doc, bin, clip) {\n' +
+    '    var duration = 0;\n' +
+    '    var samplers = Array.isArray(clip && clip.samplers) ? clip.samplers : [];\n' +
+    '    for (var i = 0; i < samplers.length; i++) {\n' +
+    '      var acc = doc.accessors && doc.accessors[samplers[i] && samplers[i].input];\n' +
+    '      if (acc && Array.isArray(acc.max) && Number.isFinite(acc.max[0])) duration = Math.max(duration, acc.max[0]);\n' +
+    '      else if (acc && bin && acc.componentType === 5126 && acc.count > 0) {\n' +
+    '        var view = doc.bufferViews && doc.bufferViews[acc.bufferView];\n' +
+    '        if (!view) continue;\n' +
+    '        var at = (view.byteOffset || 0) + (acc.byteOffset || 0) + (acc.count - 1) * (view.byteStride || 4);\n' +
+    '        if (at + 4 <= bin.byteLength) duration = Math.max(duration, new DataView(bin.buffer, bin.byteOffset, bin.byteLength).getFloat32(at, true));\n' +
+    '      }\n' +
+    '    }\n' +
+    '    return duration;\n' +
+    '  }\n' +
+    '  function glbClips(doc, bin) {\n' +
+    '    return (Array.isArray(doc && doc.animations) ? doc.animations : []).slice(0, 16).map(function (clip, index) {\n' +
+    '      var tracks = [];\n' +
+    '      var channels = Array.isArray(clip && clip.channels) ? clip.channels : [];\n' +
+    '      var samplers = Array.isArray(clip && clip.samplers) ? clip.samplers : [];\n' +
+    '      for (var c = 0; c < channels.length; c++) {\n' +
+    '        var path = channels[c] && channels[c].target && channels[c].target.path;\n' +
+    '        var node = channels[c] && channels[c].target && channels[c].target.node;\n' +
+    '        var sampler = samplers[channels[c] && channels[c].sampler];\n' +
+    '        if (path !== "translation" && path !== "rotation" && path !== "scale") continue;\n' +
+    '        var times = sampler ? readFloats(doc, bin, sampler.input) : null;\n' +
+    '        var values = sampler ? readFloats(doc, bin, sampler.output) : null;\n' +
+    '        if (times && values && Number.isInteger(node) && node >= 0) tracks.push({ path: path, node: node, times: times, values: values });\n' +
+    '      }\n' +
+    '      var extras = clip && clip.extras && typeof clip.extras === "object" ? clip.extras : {};\n' +
+    '      var events = [];\n' +
+    '      var rawEvents = Array.isArray(extras.events) ? extras.events : [];\n' +
+    '      for (var e = 0; e < rawEvents.length && events.length < 32; e++) {\n' +
+    '        var item = rawEvents[e];\n' +
+    '        if (!item || typeof item.name !== "string" || !item.name || !Number.isFinite(item.time) || item.time < 0) continue;\n' +
+    '        events.push({ name: item.name.slice(0, 32), time: item.time });\n' +
+    '      }\n' +
+    '      return { name: typeof clip.name === "string" && clip.name ? clip.name : ("clip-" + index), duration: clipDuration(doc, bin, clip), tracks: tracks, events: events, loop: extras.loop !== false };\n' +
+    '    });\n' +
+    '  }\n' +
+    '  function isHitEvent(name) {\n' +
+    '    return name === "hit" || name === "attack" || name === "strike";\n' +
+    '  }\n' +
+    '  function isHitEndEvent(name) {\n' +
+    '    return name === "hit_end" || name === "recover" || name === "attack_end";\n' +
+    '  }\n' +
+    '  function hostPoint(host) {\n' +
+    '    var p = host && host.position;\n' +
+    '    if (Array.isArray(p) && p.length >= 3) return p;\n' +
+    '    if (p && Number.isFinite(p.x)) return [p.x, p.y || 0, p.z || 0];\n' +
+    '    return [0, 0, 0];\n' +
+    '  }\n' +
+    '  function overlapsHurtbox(attacker, target) {\n' +
+    '    if (!attacker || !target) return false;\n' +
+    '    var a = hostPoint(attacker);\n' +
+    '    var b = hostPoint(target);\n' +
+    '    var ar = Number.isFinite(attacker.hitboxRadius) ? attacker.hitboxRadius : 0.75;\n' +
+    '    var br = Number.isFinite(target.hurtboxRadius) ? target.hurtboxRadius : (Number.isFinite(target.radius) ? target.radius : 0.5);\n' +
+    '    var dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];\n' +
+    '    return (dx * dx + dy * dy + dz * dz) <= (ar + br) * (ar + br);\n' +
+    '  }\n' +
+    '  function consumeHostCues(host) {\n' +
+    '    var kit = typeof window !== "undefined" ? window.NyaKit : null;\n' +
+    '    if (!host) return;\n' +
+    '    if (host.pendingSfx && kit && typeof kit.sfx === "function") {\n' +
+    '      kit.sfx(host.pendingSfx === "sfx" ? "hit" : host.pendingSfx);\n' +
+    '      host.consumedSfx = (host.consumedSfx || 0) + 1;\n' +
+    '      host.lastConsumedSfx = host.pendingSfx;\n' +
+    '      host.pendingSfx = null;\n' +
+    '    }\n' +
+    '    if (host.pendingVfx && kit && kit.particles && typeof kit.particles.emit === "function") {\n' +
+    '      kit.particles.emit(0, 0, { count: 8 });\n' +
+    '      if (typeof kit.drawVfxEntity === "function") kit.drawVfxEntity(String(host.pendingVfx));\n' +
+    '      host.consumedVfx = (host.consumedVfx || 0) + 1;\n' +
+    '      host.lastConsumedVfx = host.pendingVfx;\n' +
+    '      host.pendingVfx = null;\n' +
+    '    }\n' +
+    '  }\n' +
+    '  function deactivateHitboxes(hosts) {\n' +
+    '    for (var h = 0; h < hosts.length; h++) {\n' +
+    '      if (!hosts[h]) continue;\n' +
+    '      hosts[h].hitboxActive = false;\n' +
+    '      hosts[h].hitApplied = false;\n' +
+    '    }\n' +
+    '  }\n' +
+    '  function resolveHitboxes(hosts) {\n' +
+    '    var extras = typeof window !== "undefined" && Array.isArray(window.__NYANINJA_HURTBOXES__) ? window.__NYANINJA_HURTBOXES__ : [];\n' +
+    '    for (var h = 0; h < hosts.length; h++) {\n' +
+    '      var attacker = hosts[h];\n' +
+    '      if (!attacker || attacker.hitboxActive !== true || attacker.hitApplied === true) continue;\n' +
+    '      var targets = extras.slice();\n' +
+    '      for (var o = 0; o < hosts.length; o++) if (hosts[o] && hosts[o] !== attacker && Number.isFinite(hosts[o].hp)) targets.push(hosts[o]);\n' +
+    '      for (var t = 0; t < targets.length; t++) {\n' +
+    '        var target = targets[t];\n' +
+    '        if (!target || !Number.isFinite(target.hp) || !overlapsHurtbox(attacker, target)) continue;\n' +
+    '        var damage = Number.isFinite(attacker.attackDamage) ? attacker.attackDamage : 10;\n' +
+    '        target.hp = Math.max(0, target.hp - damage);\n' +
+    '        attacker.hitApplied = true;\n' +
+    '        attacker.lastDamage = damage;\n' +
+    '        attacker.lastHitTarget = target.id || target.name || "target";\n' +
+    '        break;\n' +
+    '      }\n' +
+    '    }\n' +
+    '  }\n' +
+    '  function applyAnimationEvent(hosts, event, cycle) {\n' +
+    '    var name = event && event.name;\n' +
+    '    for (var h = 0; h < hosts.length; h++) {\n' +
+    '      var host = hosts[h];\n' +
+    '      if (!host) continue;\n' +
+    '      if (!Array.isArray(host.firedAnimationEvents)) host.firedAnimationEvents = [];\n' +
+    '      host.firedAnimationEvents.push({ name: name, time: event.time, cycle: cycle || 0 });\n' +
+    '      if (host.firedAnimationEvents.length > 32) host.firedAnimationEvents.shift();\n' +
+    '      host.lastAnimationEvent = name;\n' +
+    '      if (isHitEvent(name)) {\n' +
+    '        host.hitboxActive = true;\n' +
+    '        host.hitApplied = false;\n' +
+    '      }\n' +
+    '      if (isHitEndEvent(name)) {\n' +
+    '        host.hitboxActive = false;\n' +
+    '        host.hitApplied = false;\n' +
+    '      }\n' +
+    '      if (name === "sfx" || isHitEvent(name)) host.pendingSfx = isHitEvent(name) ? "hit" : name;\n' +
+    '      if (name === "vfx" || isHitEvent(name)) host.pendingVfx = isHitEvent(name) ? "hit" : name;\n' +
+    '      consumeHostCues(host);\n' +
+    '    }\n' +
+    '    resolveHitboxes(hosts);\n' +
+    '  }\n' +
+    '  function fireClipEvents(hosts, clip, previous, now, duration, cycle, includeStart) {\n' +
+    '    var events = clip && Array.isArray(clip.events) ? clip.events : [];\n' +
+    '    var fired = clip._fired || (clip._fired = {});\n' +
+    '    for (var i = 0; i < events.length; i++) {\n' +
+    '      var event = events[i];\n' +
+    '      var key = String(cycle || 0) + ":" + i + ":" + event.name + ":" + event.time;\n' +
+    '      if (fired[key]) continue;\n' +
+    '      var crossed = false;\n' +
+    '      if (includeStart && event.time === 0 && now >= 0 && previous < 0) crossed = true;\n' +
+    '      else if (duration > 0 && now < previous) crossed = event.time > previous || event.time <= now;\n' +
+    '      else crossed = event.time > previous && event.time <= now;\n' +
+    '      if (!crossed) continue;\n' +
+    '      fired[key] = true;\n' +
+    '      applyAnimationEvent(hosts, event, cycle);\n' +
+    '    }\n' +
+    '  }\n' +
+    '  function currentClip(clips, player) {\n' +
+    '    return clips.find(function (item) { return item.name === player.clip; }) || clips[0];\n' +
+    '  }\n' +
+    '  function startClip(hosts, clips, objects, player, name) {\n' +
+    '    var clip = clips.find(function (item) { return item.name === name; }) || clips[0];\n' +
+    '    deactivateHitboxes(hosts);\n' +
+    '    player.clip = clip.name;\n' +
+    '    player.time = 0;\n' +
+    '    player.pose = 0;\n' +
+    '    player.cycle = 0;\n' +
+    '    player.running = true;\n' +
+    '    clip._fired = {};\n' +
+    '    for (var h = 0; h < hosts.length; h++) if (hosts[h]) hosts[h].firedAnimationEvents = [];\n' +
+    '    applyClip(objects, clip, 0);\n' +
+    '    fireClipEvents(hosts, clip, -1, 0, clip.duration, 0, true);\n' +
+    '  }\n' +
+    '  function advanceClip(hosts, clips, objects, player, dt) {\n' +
+    '    if (!player.running) return;\n' +
+    '    var clip = currentClip(clips, player);\n' +
+    '    var speed = Number.isFinite(player.speed) && player.speed > 0 ? player.speed : 1;\n' +
+    '    var step = Math.max(0, Number(dt) || 0) * speed;\n' +
+    '    if (step > 1) step = 1;\n' +
+    '    var duration = clip.duration;\n' +
+    '    var previous = player.time;\n' +
+    '    var next = previous + step;\n' +
+    '    var looping = clip.loop !== false;\n' +
+    '    var guard = 0;\n' +
+    '    while (looping && duration > 0 && next >= duration && guard < 8) {\n' +
+    '      fireClipEvents(hosts, clip, previous, duration, duration, player.cycle, false);\n' +
+    '      deactivateHitboxes(hosts);\n' +
+    '      player.cycle += 1;\n' +
+    '      clip._fired = {};\n' +
+    '      previous = -1;\n' +
+    '      next -= duration;\n' +
+    '      fireClipEvents(hosts, clip, -1, 0, duration, player.cycle, true);\n' +
+    '      guard += 1;\n' +
+    '    }\n' +
+    '    if (!looping && duration > 0 && next >= duration) {\n' +
+    '      next = duration;\n' +
+    '      player.time = next;\n' +
+    '      player.pose = next;\n' +
+    '      applyClip(objects, clip, next);\n' +
+    '      fireClipEvents(hosts, clip, previous, next, duration, player.cycle, false);\n' +
+    '      deactivateHitboxes(hosts);\n' +
+    '      player.running = false;\n' +
+    '      resolveHitboxes(hosts);\n' +
+    '      return;\n' +
+    '    }\n' +
+    '    player.time = next;\n' +
+    '    player.pose = player.time;\n' +
+    '    applyClip(objects, clip, player.time);\n' +
+    '    fireClipEvents(hosts, clip, previous, player.time, duration, player.cycle, false);\n' +
+    '    resolveHitboxes(hosts);\n' +
+    '  }\n' +
+    '  function bindClipPlayer(hosts, clips, objects) {\n' +
+    '    if (!hosts || !hosts.length || !clips.length) return;\n' +
+    '    var bound = clips.every(function (clip) { return (clip.tracks || []).every(function (track) { return Boolean(objects && objects[track.node]); }); });\n' +
+    '    var player = { clips: clips.map(function (clip) { return { name: clip.name, duration: clip.duration, events: clip.events || [], loop: clip.loop !== false }; }), clip: clips[0].name, time: 0, pose: 0, bound: bound, running: true, speed: 1, cycle: 0 };\n' +
+    '    for (var h = 0; h < hosts.length; h++) {\n' +
+    '      hosts[h].animations = player.clips;\n' +
+    '      hosts[h].animationPlayer = player;\n' +
+    '      hosts[h].hitboxActive = false;\n' +
+    '      hosts[h].hitApplied = false;\n' +
+    '      hosts[h].firedAnimationEvents = [];\n' +
+    '      hosts[h].consumedSfx = 0;\n' +
+    '      hosts[h].consumedVfx = 0;\n' +
+    '    }\n' +
+    '    player.play = function (name) { startClip(hosts, clips, objects, player, name || player.clip); };\n' +
+    '    player.stop = function () { player.running = false; deactivateHitboxes(hosts); };\n' +
+    '    player.setSpeed = function (speed) { player.speed = Number.isFinite(speed) && speed > 0 ? speed : 1; };\n' +
+    '    player.step = function (dt) { advanceClip(hosts, clips, objects, player, dt); };\n' +
+    '    startClip(hosts, clips, objects, player, clips[0].name);\n' +
+    '    var last = 0;\n' +
+    '    function tick(now) {\n' +
+    '      if (!player.running) return;\n' +
+    '      var dt = last ? (now - last) / 1000 : 1 / 60;\n' +
+    '      last = now || 0;\n' +
+    '      advanceClip(hosts, clips, objects, player, dt);\n' +
+    '      if (player.running && typeof requestAnimationFrame === "function") requestAnimationFrame(tick);\n' +
+    '    }\n' +
+    '    if (typeof requestAnimationFrame === "function") requestAnimationFrame(tick);\n' +
+    '  }\n' +
+    '  function readPositions(doc, bin, index) {\n' +
+    '    var acc = doc && doc.accessors && doc.accessors[index];\n' +
+    '    var view = acc && doc.bufferViews && doc.bufferViews[acc.bufferView];\n' +
+    '    if (!acc || !view || !bin || acc.componentType !== 5126 || acc.type !== "VEC3" || !(acc.count > 0)) return null;\n' +
+    '    var start = (view.byteOffset || 0) + (acc.byteOffset || 0);\n' +
+    '    var stride = view.byteStride || 12;\n' +
+    '    if (start < 0 || start + (acc.count - 1) * stride + 12 > (view.byteOffset || 0) + view.byteLength || (view.byteOffset || 0) + view.byteLength > bin.byteLength) return null;\n' +
+    '    var out = new Float32Array(acc.count * 3);\n' +
+    '    var dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);\n' +
+    '    for (var i = 0; i < acc.count; i++) {\n' +
+    '      var at = start + i * stride;\n' +
+    '      out[i * 3] = dv.getFloat32(at, true);\n' +
+    '      out[i * 3 + 1] = dv.getFloat32(at + 4, true);\n' +
+    '      out[i * 3 + 2] = dv.getFloat32(at + 8, true);\n' +
+    '    }\n' +
+    '    return out;\n' +
+    '  }\n' +
+    '  function readIndices(doc, bin, index) {\n' +
+    '    if (index == null) return null;\n' +
+    '    var acc = doc && doc.accessors && doc.accessors[index];\n' +
+    '    var view = acc && doc.bufferViews && doc.bufferViews[acc.bufferView];\n' +
+    '    if (!acc || !view || !bin || acc.type !== "SCALAR" || !(acc.count > 0)) return null;\n' +
+    '    var size = acc.componentType === 5123 ? 2 : acc.componentType === 5125 ? 4 : acc.componentType === 5121 ? 1 : 0;\n' +
+    '    if (!size) return null;\n' +
+    '    var start = (view.byteOffset || 0) + (acc.byteOffset || 0);\n' +
+    '    var stride = view.byteStride || size;\n' +
+    '    if (start < 0 || start + (acc.count - 1) * stride + size > (view.byteOffset || 0) + view.byteLength || (view.byteOffset || 0) + view.byteLength > bin.byteLength) return null;\n' +
+    '    var out = new Uint32Array(acc.count);\n' +
+    '    var dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);\n' +
+    '    for (var i = 0; i < acc.count; i++) {\n' +
+    '      var at = start + i * stride;\n' +
+    '      out[i] = size === 1 ? dv.getUint8(at) : size === 2 ? dv.getUint16(at, true) : dv.getUint32(at, true);\n' +
+    '    }\n' +
+    '    return out;\n' +
+    '  }\n' +
+    '  function isSceneGraph(obj) {\n' +
+    '    return Boolean(obj && typeof obj === "object" && Array.isArray(obj.children));\n' +
+    '  }\n' +
+    '  function liveScene() {\n' +
+    '    if (isSceneGraph(window.scene)) return window.scene;\n' +
+    '    if (isSceneGraph(window.__NYANINJA_SCENE__)) return window.__NYANINJA_SCENE__;\n' +
+    '    return null;\n' +
+    '  }\n' +
+    '  function geometryMatches(node, mesh) {\n' +
+    '    var pos = node && node.geometry && node.geometry.attributes && node.geometry.attributes.position;\n' +
+    '    var idx = node && node.geometry && node.geometry.index;\n' +
+    '    if (!pos || !mesh || !(mesh.vertexCount > 0)) return false;\n' +
+    '    var vertexCount = pos.count > 0 ? pos.count : (pos.array ? pos.array.length / 3 : 0);\n' +
+    '    var indexCount = idx && idx.count > 0 ? idx.count : (idx && idx.array ? idx.array.length : 0);\n' +
+    '    if (vertexCount !== mesh.vertexCount) return false;\n' +
+    '    if (mesh.indexCount > 0 && indexCount !== mesh.indexCount) return false;\n' +
+    '    return node.visible !== false;\n' +
+    '  }\n' +
+    '  function countSceneMeshes(scene, row) {\n' +
+    '    var n = 0;\n' +
+    '    var meshes = row && row.buffer ? parseGlbMeshes(row.buffer) : [];\n' +
+    '    function walk(node) {\n' +
+    '      if (!node || typeof node !== "object") return;\n' +
+    '      var id = (node.userData && node.userData.assetId) || node.assetId;\n' +
+    '      var hash = (node.userData && node.userData.sha256) || node.sha256;\n' +
+    '      var objectId = (node.userData && node.userData.gameObjectId) || node.gameObjectId || node.name;\n' +
+    '      if (id === row.assetId && hash === row.sha256 && objectId === row.gameObjectId) {\n' +
+    '        for (var i = 0; i < meshes.length; i++) if (geometryMatches(node, meshes[i])) { n += 1; break; }\n' +
+    '      }\n' +
+    '      var kids = node.children;\n' +
+    '      if (Array.isArray(kids)) for (var k = 0; k < kids.length; k++) walk(kids[k]);\n' +
+    '    }\n' +
+    '    walk(scene);\n' +
+    '    return n;\n' +
+    '  }\n' +
+    '  function attachRow(row, scene) {\n' +
+    '    if (!row || !scene || row.loaded !== true || !row.buffer) return false;\n' +
+    '    var meshes = parseGlbMeshes(row.buffer);\n' +
+    '    if (!meshes.length) return false;\n' +
+    '    var parsed = parseGlbDoc(row.buffer);\n' +
+    '    var materials = parsed ? glbMaterials(parsed.doc) : [];\n' +
+    '    var clips = parsed ? glbClips(parsed.doc, parsed.bin) : [];\n' +
+    '    var specs = parsed && Array.isArray(parsed.doc.nodes) ? parsed.doc.nodes : [];\n' +
+    '    var objects = [];\n' +
+    '    var hosts = [];\n' +
+    '    function meshNode(mesh, gltfIndex) {\n' +
+    '      return {\n' +
+    '        isMesh: true, type: "Mesh", name: row.gameObjectId, visible: true, gltfNode: gltfIndex,\n' +
+    '        assetId: row.assetId, sha256: row.sha256, gameObjectId: row.gameObjectId,\n' +
+    '        material: mesh.material == null ? null : (materials[mesh.material] || null),\n' +
+    '        position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1],\n' +
+    '        userData: { assetId: row.assetId, sha256: row.sha256, gameObjectId: row.gameObjectId, vertexCount: mesh.vertexCount, indexCount: mesh.indexCount, material: mesh.material },\n' +
+    '        geometry: { attributes: { position: { count: mesh.vertexCount, array: mesh.positions } }, index: mesh.indices ? { count: mesh.indexCount, array: mesh.indices } : null },\n' +
+    '        children: []\n' +
+    '      };\n' +
+    '    }\n' +
+    '    function addRoot(node) {\n' +
+    '      if (typeof scene.add === "function") scene.add(node);\n' +
+    '      else scene.children.push(node);\n' +
+    '    }\n' +
+    '    if (!specs.length) {\n' +
+    '      for (var i = 0; i < meshes.length; i++) {\n' +
+    '        var flat = meshNode(meshes[i], null);\n' +
+    '        hosts.push(flat);\n' +
+    '        addRoot(flat);\n' +
+    '      }\n' +
+    '    } else {\n' +
+    '      var childOf = {};\n' +
+    '      for (var n = 0; n < specs.length; n++) {\n' +
+    '        var spec = specs[n] || {};\n' +
+    '        var prims = meshes.filter(function (mesh) { return mesh.mesh === spec.mesh; });\n' +
+    '        var object = prims.length === 1 ? meshNode(prims[0], n) : {\n' +
+    '          isMesh: false, type: "Object3D", name: typeof spec.name === "string" ? spec.name : row.gameObjectId, visible: true, gltfNode: n,\n' +
+    '          assetId: row.assetId, sha256: row.sha256, gameObjectId: row.gameObjectId,\n' +
+    '          position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], children: []\n' +
+    '        };\n' +
+    '        if (Array.isArray(spec.translation)) object.position = spec.translation.slice(0, 3);\n' +
+    '        if (Array.isArray(spec.rotation)) object.rotation = spec.rotation.slice(0, 4);\n' +
+    '        if (Array.isArray(spec.scale)) object.scale = spec.scale.slice(0, 3);\n' +
+    '        if (prims.length > 1) for (var p = 0; p < prims.length; p++) object.children.push(meshNode(prims[p], null));\n' +
+    '        objects[n] = object;\n' +
+    '        hosts.push(object);\n' +
+    '      }\n' +
+    '      for (var n = 0; n < specs.length; n++) {\n' +
+    '        var kids = Array.isArray(specs[n] && specs[n].children) ? specs[n].children : [];\n' +
+    '        for (var k = 0; k < kids.length; k++) {\n' +
+    '          if (!objects[kids[k]] || !objects[n]) continue;\n' +
+    '          objects[n].children.push(objects[kids[k]]);\n' +
+    '          objects[kids[k]].parent = objects[n];\n' +
+    '          childOf[kids[k]] = true;\n' +
+    '        }\n' +
+    '      }\n' +
+    '      var roots = parsed.doc.scenes && parsed.doc.scenes[parsed.doc.scene || 0] && parsed.doc.scenes[parsed.doc.scene || 0].nodes;\n' +
+    '      if (!Array.isArray(roots) || !roots.length) roots = specs.map(function (_spec, index) { return index; }).filter(function (index) { return !childOf[index]; });\n' +
+    '      for (var r = 0; r < roots.length; r++) if (objects[roots[r]]) addRoot(objects[roots[r]]);\n' +
+    '    }\n' +
+    '    bindClipPlayer(hosts, clips, objects);\n' +
+    '    return true;\n' +
+    '  }\n' +
+    '  function clearInstantiation(row) {\n' +
+    '    if (!row) return;\n' +
+    '    row.instantiated = false;\n' +
+    '    row.sceneAttached = false;\n' +
+    '    row.meshCount = 0;\n' +
+    '    if (row.loaded === true) row.status = "loaded";\n' +
+    '  }\n' +
+    '  state.instantiate = function (assetId, gameObjectId, sha256) {\n' +
+    '    var row = state.models.find(function (item) { return item.assetId === assetId && item.gameObjectId === gameObjectId; });\n' +
+    '    if (!row || row.loaded !== true || typeof row.sha256 !== "string" || row.sha256.length !== 64) return false;\n' +
+    '    if (typeof sha256 === "string" && sha256 !== row.sha256) return false;\n' +
+    '    var scene = liveScene();\n' +
+    '    if (!scene) return false;\n' +
+    '    if (countSceneMeshes(scene, row) > 0) return true;\n' +
+    '    return attachRow(row, scene);\n' +
+    '  };\n' +
+    '  state.markInstantiated = function (assetId, gameObjectId, sha256) {\n' +
+    '    var row = state.models.find(function (item) { return item.assetId === assetId && item.gameObjectId === gameObjectId; });\n' +
+    '    if (!row || row.loaded !== true || typeof row.sha256 !== "string" || row.sha256.length !== 64) return false;\n' +
+    '    if (typeof sha256 === "string" && sha256 !== row.sha256) return false;\n' +
+    '    var scene = liveScene();\n' +
+    '    if (!scene) { clearInstantiation(row); return false; }\n' +
+    '    var meshCount = countSceneMeshes(scene, row);\n' +
+    '    if (!(meshCount > 0)) { clearInstantiation(row); return false; }\n' +
+    '    row.meshCount = meshCount;\n' +
+    '    row.sceneAttached = true;\n' +
+    '    row.instantiated = true;\n' +
+    '    row.status = "instantiated";\n' +
+    '    return true;\n' +
+    '  };\n' +
+    '  state.observeScene = function () {\n' +
+    '    state.models.forEach(function (row) {\n' +
+    '      if (row.loaded === true) state.markInstantiated(row.assetId, row.gameObjectId, row.sha256);\n' +
+    '    });\n' +
+    '    return state.models;\n' +
+    '  };\n' +
     '  fetch("assets/bound-models.json", { cache: "no-store" }).then(function (res) {\n' +
     '    if (!res.ok) throw new Error("BOUND_MODEL_MANIFEST_FAILED");\n' +
     '    return res.json();\n' +
@@ -178,6 +696,8 @@ export function boundModelRuntimeSource(binding = {}) {
     '  }).then(function () {\n' +
     '    state.loaded = state.models.length > 0 && state.models.every(function (row) { return row.loaded; });\n' +
     '    state.status = state.loaded ? "loaded" : "failed";\n' +
+    '    state.models.forEach(function (row) { if (row.loaded === true) state.instantiate(row.assetId, row.gameObjectId, row.sha256); });\n' +
+    '    state.observeScene();\n' +
     '  }).catch(function (error) {\n' +
     '    fail(error && error.message || error);\n' +
     '  });\n' +

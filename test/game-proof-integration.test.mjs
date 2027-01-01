@@ -209,3 +209,26 @@ test('non-applicable project outcome preserves asset answer despite unrelated le
  const answer = 'Bilden är skapad och sparad.';
  assert.equal(appendLedgerToAnswer(answer,[build(ledgerFor('ok'))],{status:'not_applicable',gameRequired:false}),answer);
 });
+
+test('playable encounter keeps its game goal across Blender work and distinguishes platform blockers', async () => {
+  const { isGameWorkIntent } = await import('../src/core/game-requirement-contract.mjs');
+  const { resolveCreativeGameGoal, isNewGameCreationRequest } = await import('../src/core/project-creation-intent.mjs');
+  const goal = 'Skapa ett spelbart bossmöte i Godot med Blender-assets';
+  for (const message of [goal, 'Build a playable boss encounter in Godot', 'Bygg en spelbar vertikal slice']) {
+    assert.equal(isGameWorkIntent(message), true);
+    assert.equal(resolveCreativeGameGoal({ message, ownerGoal: 'Previous game' }), message);
+  }
+  for (const asset of ['Skapa en modell för ett spelbart bossmöte', 'Build a mesh for a playable encounter',
+    'Skapa ett spelbart bossmöte i spelet', 'Create a playable character']) {
+    assert.equal(isNewGameCreationRequest(asset), false, asset);
+  }
+  const guard = createProjectFinishGuard({ goal, buildsRemaining: () => 2 });
+  const rows = [{ kind: 'tool', name: 'application_invoke', status: 'failed' }, write('project.godot')];
+  assert.equal(guard(rows).reason, 'GAME_NEVER_BUILT');
+  for (const reason of ['GODOT_CONFORMANCE_RECEIPT_MISSING', 'GODOT_PRODUCTION_BOUNDARIES_UNAVAILABLE', 'GODOT_EXPORT_PRESETS_MISSING']) {
+    const receipts = [...rows, closingRetestReceipt({ schema: 'nyaninja/project-build-result/v1', status: 'blocked', engine: 'godot', reason }), write('scene.tscn')];
+    const recoverable = reason === 'GODOT_EXPORT_PRESETS_MISSING';
+    assert.equal(guard(receipts).reason, recoverable ? 'GAME_SOURCE_CHANGED_AFTER_FAILED_BUILD' : 'GAME_RUNTIME_UNAVAILABLE');
+    assert.equal(needsClosingRetest(receipts, goal), recoverable);
+  }
+});

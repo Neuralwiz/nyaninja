@@ -145,6 +145,10 @@ try {
     assert.ok(await page.locator('#commandInput').evaluate(input => input.value && document.activeElement === input),
       viewport.name + ': shortcut should leave an editable draft');
     assert.equal(await page.locator('.chat-message').count(), 0, viewport.name + ': shortcut sent a message');
+    assert.equal(await page.locator('#missionBudgetSelect').inputValue(), '2', viewport.name + ': new mission budget defaults to $2');
+    await page.locator('#missionBudgetSelect').selectOption('5');
+    assert.equal(await page.locator('#missionBudgetSelect').inputValue(), '5', viewport.name + ': owner can select the $5 mission budget');
+    await page.locator('#missionBudgetSelect').selectOption('2');
     report.viewports.push({ ...viewport, ...metrics, screenshot });
   }
 
@@ -160,9 +164,9 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'Escape did not close the chats menu');
   await page.locator('#studioMenuToggle').click();
-  await page.locator('#newMissionButton').click();
-  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'the drawer did not close after Ny chatt');
-  assert.equal(await page.locator('#commandInput').evaluate(node => document.activeElement === node), true, 'Ny chatt did not focus the composer');
+  await page.locator('#newProjectButton').click();
+  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'the drawer did not close after Nytt projekt');
+  assert.equal(await page.locator('#commandInput').evaluate(node => document.activeElement === node), true, 'Nytt projekt did not focus the composer');
   report.interactions.chatsMenuDrawer = 'passed';
 
   await page.setViewportSize({ width: 1440, height: 900 });
