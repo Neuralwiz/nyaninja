@@ -237,11 +237,13 @@ test('creative memory invalidates only changed domains and never grants permissi
     previous: first
   });
   assert.equal(changed.invalidated.includes('geometry'), true);
-  assert.equal(changed.preserved.includes('materials'), true);
+  assert.equal(changed.preserved.includes('materials'), false);
+  assert.equal(changed.invalidated.includes('materials'), true);
+  assert.equal(changed.comparison, 'domain_evidence_missing');
   const technique = proposeCreativeTechnique({ kind: 'material_development', evidenceDigests: ['a'.repeat(64)] });
   const reuse = reuseVerifiedCreativeTechnique(technique, changed);
   assert.equal(reuse.grantsPermission, false);
-  assert.equal(reuse.reusable, true);
+  assert.equal(reuse.reusable, false);
 });
 
 test('studio delivery requires importing a packaged Blender GLB and revising the same asset', () => {
