@@ -62,8 +62,12 @@ export function creativeRealityFeedback(rows = [], revision = null) {
       creativeRenderCoverage(output.renders, critic.assessedRenders)
       ? output.independentVisualAssessment : 'not_run';
     const defects = Array.isArray(output.visual?.defects) ? output.visual.defects : [];
+    const investigations = (Array.isArray(output.repair?.investigations) ? output.repair.investigations : [])
+      .filter(item => item?.sceneDigest === scene && item.workspaceRevision === boundRevision &&
+        item.next === 'formulate_and_test_intervention').slice(0, 8);
     return Object.freeze({
       schema: 'nyaninja/creative-reality-feedback/v1',
+      investigations,
       revision: Number.isSafeInteger(boundRevision) ? boundRevision : revision,
       sceneDigest: output.applicationState?.sceneDigest ?? output.observation?.sceneDigest ?? null,
       measuredDefects: defects.length,
@@ -74,6 +78,7 @@ export function creativeRealityFeedback(rows = [], revision = null) {
       next: windows.length ? 'review_support_intent' : trial?.status === 'measured'
         ? (trial.reviewable === true ? 'review_plant_boundaries_and_other_joints' : 'reject_plant_trial')
         : trial?.reason === 'CONTACT_LOST' ? 'inspect_missing_contact_frames'
+        : investigations.length ? 'formulate_and_test_intervention'
         : independent === 'not_run'
         ? (output.modelImagesSupplied > 0 || Array.isArray(output.modelImages) && output.modelImages.length
           ? 'inspect_attached_renders_then_obtain_independent_assessment'
@@ -83,6 +88,7 @@ export function creativeRealityFeedback(rows = [], revision = null) {
         ? 'Check whether the endpoint should remain stationary on the support. Do not lock an intended slide. Use a short plantWindow only for a confirmed plant.'
         : trial?.status === 'measured'
         ? 'The temporary action was discarded. Check boundary continuity and unaffected joints before proposing a revision. The source clip is unchanged.'
+        : investigations.length ? 'Formulate competing interventions from the bound investigations. Test them in isolation, preserve unaffected work and independently verify the result before learning.'
         : 'Pixel measurements and successful export are not professional visual quality. Revise the existing asset; do not replace it unless the owner asked for a new identity.'
     });
   }
