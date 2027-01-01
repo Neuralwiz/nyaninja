@@ -376,10 +376,10 @@ export function partSituationsFromMeasuredObservation(requirements, observation)
     const disconnected = uniqueMain
       ? names.some(name => !main.includes(name))
       : fragmented;
-    const sdf = names.length === 1 && observation.geometryMeasurements?.sceneDigest === observation.sceneDigest &&
+    const sdf = names.length === 1 && Array.isArray(observation.geometryMeasurements?.sdfMeasurements) && observation.geometryMeasurements?.sceneDigest === observation.sceneDigest &&
       /^[a-f0-9]{64}$/.test(observation.sceneDigest ?? '')
       ? observation.geometryMeasurements.sdfMeasurements?.find(row =>
-        row.name === names[0] && row.sceneDigest === observation.sceneDigest &&
+        row?.name === names[0] && row.sceneDigest === observation.sceneDigest &&
         /^[a-f0-9]{64}$/.test(row.meshIdentity ?? '') &&
         observation.objects.some(obj => obj.name === row.name && obj.meshIdentity === row.meshIdentity))
       : null;
