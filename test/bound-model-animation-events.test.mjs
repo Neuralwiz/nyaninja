@@ -1,3 +1,4 @@
+import { checkGodotBinding } from './godot-binding-helper.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
@@ -432,7 +433,8 @@ test('Blender Attack action events survive GLB export and reach Godot gameplay',
       assert.equal(requireGodot, false, 'Godot headless is required for gameplay proof');
       return;
     }
-    const receipt = await runGodotGameplay(bytes, 'positive');
+    const hydrated = await checkGodotBinding(bytes, path.join(workspace, 'bound'), godotBin);
+    const receipt = await runGodotGameplay(hydrated, 'positive');
     assert.equal(receipt.events.Attack.events.some(event => event.name === 'hit'), true);
     assert.equal(receipt.damageDealt >= 10, true);
     assert.equal(receipt.sfxConsumed >= 1, true);

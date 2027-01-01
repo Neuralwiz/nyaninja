@@ -54,9 +54,10 @@ export function projectMutation(receipt) {
   if (receipt?.kind !== 'tool') return false;
   // A timed-out write may have reached durable storage. Do not certify the old build.
   if (receipt.status === 'unknown') return WRITE_TOOLS.has(receipt.name) ||
-    ['workspace_apply_edits', 'workspace_edit_file', 'terminal_exec', 'game_register_requirements',
+    ['chat_asset_bind', 'workspace_apply_edits', 'workspace_edit_file', 'terminal_exec', 'game_register_requirements',
       'product_source_save_patch'].includes(receipt.name);
   if (receipt.status !== 'ok') return false;
+  if (receipt.name === 'chat_asset_bind') return receipt.output?.mutation ?? Boolean(receipt.output?.bind);
   if (receipt.name === 'game_register_requirements') return receipt.output?.status === 'registered';
   if (receipt.name === 'product_source_save_patch') return receipt.output?.status === 'saved';
   const output = receipt.output ?? {};
