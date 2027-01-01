@@ -10,7 +10,7 @@ export function createAutonomousResearchTool({ emit } = {}) {
   if (typeof emit !== 'function') throw new Error('RESEARCH_LOOP_EMITTER_REQUIRED');
   return {
     name: 'mission_autonomous_research_plan',
-    description: 'Compile competing research hypotheses, adversarial counterexamples, bounded experiment proposals and explicit knowledge gaps into a replayable Mission research protocol. Does not execute experiments or assert scientific conclusions.',
+    description: 'Compile competing research hypotheses, adversarial counterexamples, bounded experiment proposals and explicit knowledge gaps into a replayable Mission research protocol. Optionally evaluates declared decision utilities against plan-bound experiment models. Advice is not execution permission. Does not execute experiments or assert scientific conclusions.',
     risk: 'read', version: '1.0.0', capabilities: ['mission.research'], effects: [],
     inputSchema: { type: 'object', properties: { question: { type: 'string', minLength: 1, maxLength: 1200 },
       hypotheses: { type: 'array', minItems: 2, maxItems: 6, items: object },
@@ -21,7 +21,10 @@ export function createAutonomousResearchTool({ emit } = {}) {
         maxCostUnits: { type: 'integer', minimum: 0, maximum: 100000 } },
         required: ['prior','experiments','actions','maxCostUnits'], additionalProperties: false } },
       required: ['question','hypotheses','experiments','evidence','budget'], additionalProperties: false },
-    toReceiptOutput: ({ output }) => compactResearchPlanReceipt({ ...output, schema: output.schema ?? 'nyaninja/research/autonomous-loop/v1' }),
+    toReceiptOutput: ({ output }) => {
+      const { decisionAdvice, ...plan } = output;
+      return compactResearchPlanReceipt({ ...plan, schema: plan.schema ?? 'nyaninja/research/autonomous-loop/v1' });
+    },
     toModelOutput: ({ output, receipt }) => JSON.stringify({ output, receipt: receipt.id }),
     execute: async input => {
       const { decisionModel, ...planInput } = input;
