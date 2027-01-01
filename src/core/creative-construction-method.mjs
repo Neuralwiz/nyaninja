@@ -376,8 +376,20 @@ export function partSituationsFromMeasuredObservation(requirements, observation)
     const disconnected = uniqueMain
       ? names.some(name => !main.includes(name))
       : fragmented;
+    const sdf = names.length === 1 && observation.geometryMeasurements?.sceneDigest === observation.sceneDigest &&
+      /^[a-f0-9]{64}$/.test(observation.sceneDigest ?? '')
+      ? observation.geometryMeasurements.sdfMeasurements?.find(row =>
+        row.name === names[0] && row.sceneDigest === observation.sceneDigest &&
+        /^[a-f0-9]{64}$/.test(row.meshIdentity ?? '') &&
+        observation.objects.some(obj => obj.name === row.name && obj.meshIdentity === row.meshIdentity))
+      : null;
+    const percent = sdf?.coverage?.percent;
     situations[binding.part] = situationFromMeasurement({
       object: names[0],
+      coveragePercent: sdf?.coverage?.independentOfMeshVertices === true && Number.isFinite(percent) && percent >= 0 && percent <= 100 ? percent : null,
+      lostFeatures: sdf?.featureReport?.lostFeatures,
+      thinWall: sdf?.featureReport?.thinWalls?.lost === true,
+      cavity: sdf?.featureReport?.cavities?.lostCavity === true,
       disconnected,
       hardTransition: hardTransitions.some(item => names.includes(item?.object) || names.includes(item?.name) || names.includes(item?.a) || names.includes(item?.b))
     });
