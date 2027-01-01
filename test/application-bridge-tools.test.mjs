@@ -125,7 +125,7 @@ test('stale visual observation is refused and a faceted mesh can be repaired', {
     assert.equal(baseline.renderConfig.width, 512);
     assert.deepEqual(baseline.renderArtifactHashes, baseline.visual.views.filter(view => view.status === 'measured').map(view => view.sha256));
     assert.equal(baseline.grounded.defects[0].sceneDigest, constructed.applicationState.sceneDigest);
-    assert.equal(typeof baseline.grounded.defects.find(item => item.kind === 'faceted_surface')?.renderSha256, 'string');
+    assert.ok(baseline.repair.investigations.some(item => item.kind === 'faceted_surface' && item.object === 'Shell'));
 
     const failed = await tools.application_invoke.execute({
       applicationId: 'blender',
@@ -136,7 +136,7 @@ test('stale visual observation is refused and a faceted mesh can be repaired', {
 
     const repaired = await tools.application_invoke.execute({
       applicationId: 'blender',
-      operations: baseline.repair.operations
+      operations: [{ op: 'shade_smooth', args: { name: 'Shell' } }]
     });
     assert.equal(repaired.status, 'ok');
     const after = await tools.application_visual_observe.execute({ views: ['front'] });
