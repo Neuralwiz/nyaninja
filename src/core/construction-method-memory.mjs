@@ -586,6 +586,7 @@ export function createConstructionMethodLibrary({ projectMemoryStore, projectId,
     },
     async remember(record) {
       if (record?.schema !== CONSTRUCTION_METHOD_SCHEMA) fail('CONSTRUCTION_METHOD_INVALID');
+      if (revoked.has(record.identity)) fail('CONSTRUCTION_METHOD_REVOKED');
       if (!SHA256.test(record.evidenceDigest ?? '') || digestValue(evidenceBody(record)) !== record.evidenceDigest ||
           digestValue(identityBody(record)) !== record.identity) fail('CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
       await persist(record, 'stored');
