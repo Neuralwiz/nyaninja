@@ -44,7 +44,9 @@ export function normalizeConstructionExperiment(experiment) {
   const ids = new Set();
   for (const item of candidates) {
     if (!/^[a-z0-9_-]{1,24}$/.test(item?.id ?? '') || ids.has(item.id) || !item.parameters || typeof item.parameters !== 'object' ||
-        Array.isArray(item.parameters) || Object.values(item.parameters).some(value => !Number.isFinite(value))) fail('CANDIDATES_INVALID');
+        Array.isArray(item.parameters) || Object.keys(item.parameters).length < 1 || Object.keys(item.parameters).length > 8 ||
+        Object.values(item.parameters).some(value => !(Number.isFinite(value) || typeof value === 'boolean' ||
+          (typeof value === 'string' && value.length > 0 && value.length <= 120)))) fail('CANDIDATES_INVALID');
     ids.add(item.id);
   }
   if (!['minimize', 'maximize'].includes(experiment.objective?.direction)) fail('CANDIDATE_OBJECTIVE_INVALID');
