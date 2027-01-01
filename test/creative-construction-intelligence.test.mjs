@@ -402,5 +402,17 @@ test('competing measured connections preserve a joint investigation instead of c
   const joint = proposeTargetedRepairs({ grounded: ground(defects), observation });
   assert.equal(joint.operations.length, 0);
   assert.equal(joint.investigations.length, 2);
-  for (const item of joint.investigations) assert.deepEqual(item.jointConstraintParents, ['Left', 'Right']);
+  for (const item of joint.investigations) {
+    assert.deepEqual(item.jointConstraintParents, ['Left', 'Right']);
+    assert.equal(item.translationRegion.status, 'infeasible_translation');
+    assert.equal(item.translationRegion.contactVerified, false);
+  }
+  observation.objects = [mesh('Child', 0, 'b'), mesh('Left', 2, 'c'), mesh('Right', 3, 'd')];
+  const feasible = proposeTargetedRepairs({ grounded: ground(defects), observation });
+  assert.equal(feasible.operations.length, 0);
+  for (const item of feasible.investigations) {
+    assert.equal(item.translationRegion.status, 'candidate_region');
+    assert.deepEqual(item.translationRegion.candidateDelta, [2, 0, 0]);
+    assert.equal(item.translationRegion.contactVerified, false);
+  }
 });
