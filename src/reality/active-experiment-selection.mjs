@@ -230,3 +230,41 @@ export function verifyActiveResearchPosterior(receipt, selection) {
     return replay.receiptSha256 === receiptSha256;
   } catch { return false; }
 }
+
+/** Decision value conditional on declared utilities; never grants execution authority.
+ * Uses joint probabilities directly to avoid division by rare outcome probabilities.
+ */
+export function evaluateResearchDecisionValue({ selection, actions } = {}) {
+  if (!verifyActiveResearchSelection(selection) || !Array.isArray(actions) ||
+      actions.length < 2 || actions.length > 32) fail('ACTIVE_RESEARCH_DECISION_INVALID');
+  const ids = new Set();
+  const hypotheses = selection.prior.map(row => row.hypothesisId);
+  for (const action of actions) {
+    if (!object(action) || !validId(action.id) || ids.has(action.id) ||
+        !object(action.utilities) || Object.keys(action.utilities).length !== hypotheses.length ||
+        !hypotheses.every(id => Object.hasOwn(action.utilities, id) &&
+          finite(action.utilities[id]) && Math.abs(action.utilities[id]) <= 1e9))
+      fail('ACTIVE_RESEARCH_DECISION_INVALID');
+    ids.add(action.id);
+  }
+  const baseline = Math.max(...actions.map(action => selection.prior.reduce(
+    (sum, h) => sum + h.probability * action.utilities[h.hypothesisId], 0)));
+  const ranked = selection.experimentModels.map(experiment => {
+    const informed = experiment.outcomes.reduce((sum, outcome) => {
+      const likelihoods = new Map(outcome.likelihoods.map(row => [row.hypothesisId, row.probability]));
+      return sum + Math.max(...actions.map(action => selection.prior.reduce(
+        (value, h) => value + h.probability * likelihoods.get(h.hypothesisId) *
+          action.utilities[h.hypothesisId], 0)));
+    }, 0);
+    const decisionGain = Math.max(0, informed - baseline);
+    return { id: experiment.id, costUnits: experiment.costUnits, decisionGain,
+      utility: decisionGain / (1 + experiment.costUnits),
+      admission: experiment.costUnits <= selection.maxCostUnits ? 'eligible' : 'blocked_budget' };
+  }).sort((a,b) => (a.admission === 'eligible' ? 0 : 1) - (b.admission === 'eligible' ? 0 : 1) ||
+    b.utility - a.utility || a.costUnits - b.costUnits || a.id.localeCompare(b.id));
+  const selected = ranked.find(row => row.admission === 'eligible' && row.decisionGain > 1e-9);
+  const body = { schema: 'nyaninja/research/decision-value/v1',
+    selectionSha256: selection.selectionSha256, actions, baseline, ranked,
+    selectedExperimentId: selected?.id ?? null, changesAuthorized: false };
+  return Object.freeze({ ...body, receiptSha256: digest(body) });
+}
