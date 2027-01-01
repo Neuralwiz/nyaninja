@@ -141,6 +141,22 @@ export function groundVisualDefects({
   });
 }
 
+// Necessary (not sufficient) condition for simultaneous mesh contact:
+ // the translated child AABB must intersect every parent AABB.
+function jointTranslationRegion(object, parents, observation) {
+  const meshes = (observation?.objects ?? []).filter(o => o.type === 'MESH');
+  const child = measuredBounds(meshes.find(o => o.name === object));
+  const bounds = parents.map(name => measuredBounds(meshes.find(o => o.name === name)));
+  if (!child || bounds.some(b => !b)) return { status: 'not_run', reason: 'BOUNDS_MISSING' };
+  const min = [0, 1, 2].map(axis => Math.max(...bounds.map(b => b.min[axis] - child.max[axis])));
+  const max = [0, 1, 2].map(axis => Math.min(...bounds.map(b => b.max[axis] - child.min[axis])));
+  if (![...min, ...max].every(Number.isFinite)) return { status: 'not_run', reason: 'BOUNDS_INVALID' };
+  if (min.some((v, axis) => v > max[axis])) return { status: 'infeasible_translation', min, max, contactVerified: false };
+  return { status: 'candidate_region', min, max,
+    candidateDelta: min.map((v, axis) => Math.max(v, Math.min(0, max[axis]))),
+    contactVerified: false };
+}
+
 export function proposeTargetedRepairs({ grounded = null, observation = null } = {}) {
   const defects = Array.isArray(grounded?.defects) ? grounded.defects : [];
   const operations = [];
@@ -179,7 +195,8 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
       bone: defect.bone ?? null, view: defect.view ?? null,
       sceneDigest: defect.sceneDigest, workspaceRevision: defect.workspaceRevision,
       ...(defect.kind === 'unnatural_connection' && (parentsByObject.get(defect.object)?.size ?? 0) > 1 ? {
-        jointConstraintParents: Object.freeze([...parentsByObject.get(defect.object)].sort())
+        jointConstraintParents: Object.freeze([...parentsByObject.get(defect.object)].sort()),
+        translationRegion: Object.freeze(jointTranslationRegion(defect.object, [...parentsByObject.get(defect.object)], observation))
       } : {}),
       next: 'formulate_and_test_intervention',
       preserveUnaffected: true
