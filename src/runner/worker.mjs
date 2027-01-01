@@ -1,3 +1,5 @@
+import { createMcpOAuthProvider } from './mcp-oauth-server.mjs';
+import { mcpConsentHandler } from './mcp-oauth-consent.mjs';
 import { handleRepairControlRequest } from './worker-api.mjs';
 import { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { enforceRateLimit } from './request-rate-limit.mjs';
@@ -19,7 +21,7 @@ export { NyaNinjaChatRunHost } from './chat-run-host.mjs';
 export { InternalHostRouter } from 'agents/browser';
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     // Inspect the raw request target before WHATWG URL parsing. Encoded dot
     // segments such as %2e%2e are otherwise normalized into a different file.
     if (rejectNonCanonicalArtifactRequest(request)) {
@@ -43,6 +45,25 @@ export default {
     if (foreignHost) return foreignHost;
     const limited = await enforceRateLimit(request, env);
     if (limited) return limited;
+
+    if (
+      env.MCP_OAUTH_ENABLED === 'true' &&
+      env.OAUTH_KV &&
+      url.origin === env.STUDIO_PUBLIC_ORIGIN &&
+      (
+        url.pathname === '/mcp' ||
+        url.pathname.startsWith('/oauth/') ||
+        url.pathname.startsWith('/.well-known/oauth-')
+      )
+    ) {
+      const provider = createMcpOAuthProvider({
+        origin: env.STUDIO_PUBLIC_ORIGIN,
+        consentHandler: mcpConsentHandler
+      });
+
+      return provider.fetch(request, env, ctx);
+    }
+
     const publicEnv = publicRepairControlEnvironment(env);
     const result = await handleRepairControlRequest(request, publicEnv);
     if (publicEnv.ARTIFACT_PUBLIC_ORIGIN && url.origin === String(publicEnv.ARTIFACT_PUBLIC_ORIGIN).replace(/\/$/, '')) {

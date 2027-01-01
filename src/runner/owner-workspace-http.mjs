@@ -198,7 +198,7 @@ function accountHash(email) {
   return createHash('sha256').update('nyaninja:owner-access-email:v1:' + email).digest('hex');
 }
 
-async function readAccessEmail(request, env) {
+export async function readAccessEmail(request, env) {
   if (typeof env.verifyAccessIdentity === 'function') {
     const email = await env.verifyAccessIdentity(request);
     if (email == null) return null;
