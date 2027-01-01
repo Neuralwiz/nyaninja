@@ -987,8 +987,10 @@ export async function runAgent({
      modelContextDigest=refreshSystemSelfModel();
      // Bound outbound tool history on every call. Durable messages, receipts and
      // tool-call IDs stay intact; only the model-facing view is windowed.
-     const latestLimit=compactLevel>=2?2500:pressure?4000:policy.rebasedToolChars;
-     const olderLimit=compactLevel>=2?600:pressure?1000:Math.max(800,Math.floor(policy.rebasedToolChars/4));
+     // Level 2 may already have been used by advisory budgetFit. A safe
+     // pre-dispatch denial can still narrow the outbound tool text once.
+     const latestLimit=compactLevel>=3?1200:compactLevel>=2?2500:pressure?4000:policy.rebasedToolChars;
+     const olderLimit=compactLevel>=3?320:compactLevel>=2?600:pressure?1000:Math.max(800,Math.floor(policy.rebasedToolChars/4));
      // Keep an already-sent tool result byte-stable. Only budget pressure may
      // shrink it, and that smaller form then stays stable.
      const outboundMessages=compactOutboundHistory(messages,{
@@ -1079,8 +1081,7 @@ export async function runAgent({
       }
      }
     }
-    if(pendingBudgetFit&&built.footprint>=previousRequestFootprint&&
-     !built.requestTools.some(tool=>tool?.schemaExposure==='compact'))break;
+    if(pendingBudgetFit&&built.footprint>=previousRequestFootprint)break;
     pendingBudgetFit=false;
     previousRequestFootprint=built.footprint;
     emit({type:'agent.model_progress',step,phase:'context_ready',contextPreparationMs:Math.max(0,now()-contextStartedAt),requestFootprint:built.footprint});
