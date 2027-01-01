@@ -388,3 +388,19 @@ test('method language must not erase a later physical non-penetration constraint
   assert.equal(sameSentence.parts.some(part => part.name === 'base'), true);
   assert.equal(sameSentence.parts.some(part => part.name === 'bracket'), true);
 });
+
+
+test('competing measured connections preserve a joint investigation instead of conflicting absolute moves', () => {
+  const mesh = (name, x, hash) => ({ name, type: 'MESH', meshIdentity: hash.repeat(64),
+    location: [x, 0, 0], worldBounds: { min: [x, 0, 0], max: [x+1, 1, 1] } });
+  const observation = { sceneDigest: 'a'.repeat(64), workspaceRevision: 3,
+    objects: [mesh('Child', 0, 'b'), mesh('Left', -4, 'c'), mesh('Right', 4, 'd')] };
+  const defects = ['Left', 'Right'].map(parent => ({ kind: 'unnatural_connection', object: 'Child', parent }));
+  const ground = defects => groundVisualDefects({ defects, observation, workspaceRevision: 3 });
+  const single = proposeTargetedRepairs({ grounded: ground(defects.slice(0, 1)), observation });
+  assert.equal(single.operations.length, 1);
+  const joint = proposeTargetedRepairs({ grounded: ground(defects), observation });
+  assert.equal(joint.operations.length, 0);
+  assert.equal(joint.investigations.length, 2);
+  for (const item of joint.investigations) assert.deepEqual(item.jointConstraintParents, ['Left', 'Right']);
+});
