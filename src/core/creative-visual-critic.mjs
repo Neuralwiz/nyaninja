@@ -101,7 +101,8 @@ export function assessCreativeVisualsIndependently({
     });
   }
   if (!creativeRenderCoverage(renders, assessedRenders)) return unavailable('ASSESSMENT_RENDER_COVERAGE_INCOMPLETE');
-  if (assessmentSceneDigest !== sceneDigest || assessmentWorkspaceRevision !== workspaceRevision) {
+  if (!Number.isSafeInteger(workspaceRevision) || workspaceRevision < 0 ||
+      assessmentSceneDigest !== sceneDigest || assessmentWorkspaceRevision !== workspaceRevision) {
     return unavailable('ASSESSMENT_CONTEXT_MISMATCH');
   }
   const findings = [];
