@@ -365,3 +365,17 @@ test('invalid exported bytes fail the structural doctor', () => {
   const report = inspectChatAssetGlb(Buffer.from('not-a-glb'), { profile: 'generic' });
   assert.equal(report.status, 'failed');
 });
+
+
+test('authored sweep planning is reachable through application invoke and cannot silently execute', async () => {
+  const { tools } = toolsFor(tmpdir(), undefined, 'An original asymmetric organism with a central volume and two independently curved limbs.');
+  const authoredSkeleton = { sweeps: [] };
+  assert.ok(tools.application_invoke.inputSchema.properties.authoredSkeleton);
+  const rejected = await tools.application_invoke.execute({ applicationId: 'blender', authoredSkeleton, useDiscoveredComposition: true });
+  assert.equal(rejected.status, 'blocked');
+  assert.equal(rejected.planning.status, 'not_run');
+  assert.match(rejected.planning.reason, /^AUTHORED_SWEEP/);
+  assert.deepEqual(rejected.planning.operations, []);
+  const ambiguous = await tools.application_invoke.execute({ applicationId: 'blender', authoredSkeleton, operations: [{ op: 'reset_scene', args: {} }] });
+  assert.equal(ambiguous.reason, 'AUTHORED_SWEEP_REQUIRES_PLANNING_ONLY');
+});
