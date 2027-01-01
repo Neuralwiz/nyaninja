@@ -65,6 +65,9 @@ export function creativeRealityFeedback(rows = [], revision = null) {
     const investigations = (Array.isArray(output.repair?.investigations) ? output.repair.investigations : [])
       .filter(item => item?.sceneDigest === scene && item.workspaceRevision === boundRevision &&
         item.next === 'formulate_and_test_intervention').slice(0, 8);
+    const impossibleTranslations = investigations.filter(item =>
+      item.translationRegion?.status === 'infeasible_translation' &&
+      item.translationRegion.contactVerified === false);
     return Object.freeze({
       schema: 'nyaninja/creative-reality-feedback/v1',
       investigations,
@@ -88,6 +91,7 @@ export function creativeRealityFeedback(rows = [], revision = null) {
         ? 'Check whether the endpoint should remain stationary on the support. Do not lock an intended slide. Use a short plantWindow only for a confirmed plant.'
         : trial?.status === 'measured'
         ? 'The temporary action was discarded. Check boundary continuity and unaffected joints before proposing a revision. The source clip is unchanged.'
+        : impossibleTranslations.length ? 'For the bound investigations with infeasible_translation, exclude translation-only interventions under the current fixed-parent bounds. Consider shape, topology or attachment changes within owner requirements. Test in isolation and independently verify; bounds are not mesh contact proof.'
         : investigations.length ? 'Formulate competing interventions from the bound investigations. Test them in isolation, preserve unaffected work and independently verify the result before learning.'
         : 'Pixel measurements and successful export are not professional visual quality. Revise the existing asset; do not replace it unless the owner asked for a new identity.'
     });
