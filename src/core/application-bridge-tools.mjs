@@ -903,6 +903,7 @@ export function createApplicationBridgeTools({
           applicationState: state,
           observation: {
             ...observation,
+            workspaceRevision,
             geometryMeasurements: extras.geometryMeasurements,
             motionMeasurement: extras.motionMeasurement
           },
@@ -1636,7 +1637,7 @@ export function createApplicationBridgeTools({
             ...(output.reason ? { reason: output.reason } : {})
           })),
           memory: projectCreativeMemory({ observation, workspaceRevision, previous: baselineMemory(ran.result) }),
-          observation,
+          observation: { ...observation, workspaceRevision },
           ...structural,
           glbSha256: boundGlbSha256,
           isolateVerification: isolateVerification === true,
@@ -2002,7 +2003,7 @@ export function createApplicationBridgeTools({
           renderArtifactHashes: Object.freeze(measuredRenders.map(item => item.sha256)),
           visual,
           grounded,
-          observation,
+          observation: { ...observation, workspaceRevision },
           workspaceRevision,
           plantTrial,
           supportDiscovery: sampled?.supportDiscovery
