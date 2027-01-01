@@ -5,7 +5,7 @@ const fields = ['cpuSlots', 'activeCpuProcesses', 'availableMemoryBytes',
 
 // No ensureContainer, workspace import, snapshot restore or caller-controlled argv.
 export function createCapacityReader(getContainer, now = Date.now) {
-  let pending;
+  const pending = new WeakMap();
   async function measure(container) {
     const process = await container.exec([
       '/usr/bin/timeout', '--kill-after=1', '4', 'python3', '-I', '-S', '-c', EXECUTION_CAPACITY_SCRIPT
@@ -28,7 +28,11 @@ export function createCapacityReader(getContainer, now = Date.now) {
     const container = getContainer();
     if (container?.running === false) return { status: 'stopped', observedAtMs: now() };
     if (container?.running !== true) throw new Error('CAPACITY_UNAVAILABLE');
-    if (!pending) pending = measure(container).finally(() => { pending = null; });
-    return pending;
+    if (!pending.has(container)) {
+      pending.set(container, measure(container).finally(() => pending.delete(container)));
+    }
+    const measurement = await pending.get(container);
+    if (getContainer() !== container || container.running !== true) throw new Error('CAPACITY_INVALID');
+    return measurement;
   };
 }
