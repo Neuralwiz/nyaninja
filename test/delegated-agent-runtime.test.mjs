@@ -468,3 +468,44 @@ test('Computer telemetry uses a distinct revocable grant and server-owned namesp
   assert.ok((await call(grant)).error);
   assert.deepEqual(samples, [executionNamespaceId]);
 });
+
+test('Terminal execute uses revocable grant, server namespace and real agent method', async () => {
+  const { env, store } = runtimeEnv();
+  delete env.XAI_API_KEY;
+  const calls = [];
+  env.NYANINJA_EXECUTION = {
+    getByName(id) {
+      calls.push(id);
+      return {
+        executeDelegatedTerminal: async (input) => ({
+          exitCode: 0,
+          stdout: { text: 'ok\\n', truncated: false },
+          stderr: { text: '', truncated: false },
+          sessionCwd: '/workspace',
+          workspacePersistent: true,
+          received: input
+        })
+      };
+    }
+  };
+  const mint = scopes => store.mint({ projectId, scopes, budgetUsd: 0.01, ttlMs: 60_000 });
+  const call = async (grant, args = {}) => (await handleRepairControlRequest(
+    new Request('https://repair.example/mcp', { method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-nyaninja-agent-grant': grant.token },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+        params: { name: 'nyaninja.terminal.execute', arguments: { projectId, ...args } } })
+    }), env)).json();
+  assert.ok((await call(mint(['mission.read']), { command: 'echo hi' })).error);
+  assert.ok((await call(mint(['computer.observe']), { command: 'echo hi' })).error);
+  const grant = mint(['terminal.execute']);
+  assert.ok((await call(grant, { command: '' })).error);
+  assert.ok((await call(grant, { command: 'echo', timeoutSeconds: 999 })).error);
+  const result = await call(grant, { command: 'echo verified && blender --version', timeoutSeconds: 30 });
+  const payload = JSON.parse(result.result.content[0].text);
+  assert.equal(payload.exitCode, 0);
+  assert.equal(payload.workspacePersistent, true);
+  assert.equal(payload.received.command, 'echo verified && blender --version');
+  store.revoke({ projectId, grantId: grant.grantId });
+  assert.ok((await call(grant, { command: 'echo after' })).error);
+  assert.deepEqual(calls, [executionNamespaceId]);
+});

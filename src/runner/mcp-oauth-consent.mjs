@@ -88,13 +88,17 @@ button[value="approve"] { background: #ff9a45; color: #171717; border-color: #ff
 ${details.redirectIsLoopback ? '<p>Varning: lokal klient.</p>' : ''}
 <p>Behörighet: mcp:read</p>
 <p>Läsåtkomst till projektet i högst två timmar.
-Ingen terminalexekvering eller skrivåtkomst.</p>
+Terminalexekvering är en separat, uttrycklig och återkallningsbar behörighet.</p>
 <form method="post">
 <input type="hidden" name="handle" value="${escape(consent.handle)}">
 ${await projectField(request, env)}
 <p><label><input type="checkbox" name="computerObserve" value="yes">
 Tillåt även mätning av CPU, minne, disk och antal jobb med en fast systemkontroll
 i projektets redan aktiva Linux-miljö. Inga egna kommandon. En sovande miljö startas inte.</label></p>
+<p><label><input type="checkbox" name="terminalExecute" value="yes">
+Tillåt terminalexekvering (nyaninja.terminal.execute) i projektets beständiga Linux-miljö.
+Kommandon körs utan Grok-inferens, återanvänder terminalmotorn, arbetsytesynkronisering och Blender.
+Behörigheten är projektbunden och kan återkallas när som helst.</label></p>
 <button name="decision" value="approve">Godkänn</button>
 <button name="decision" value="deny" formnovalidate>Neka</button>
 </form>
@@ -147,9 +151,10 @@ i projektets redan aktiva Linux-miljö. Inga egna kommandon. En sovande miljö s
       );
 
       const computerObserve = form.get('computerObserve') === 'yes';
+      const terminalExecute = form.get('terminalExecute') === 'yes';
       const grant = await access.project.mintDelegatedAgentGrant({
         projectId,
-        scopes: ['workspace.read', 'mission.read', ...(computerObserve ? ['computer.observe'] : [])],
+        scopes: ['workspace.read', 'mission.read', ...(computerObserve ? ['computer.observe'] : []), ...(terminalExecute ? ['terminal.execute'] : [])],
         budgetUsd: 0.01,
         ttlMs: 7200000,
         maxDelegationDepth: 1
@@ -169,6 +174,7 @@ i projektets redan aktiva Linux-miljö. Inga egna kommandon. En sovande miljö s
         props: {
           projectId,
           computerObserve,
+          terminalExecute,
           grantToken: grant.token
         }
         }));

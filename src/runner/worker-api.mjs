@@ -335,6 +335,22 @@ async function handleDelegatedMcp(request, env) {
           inputSchema: { type: 'object', required: ['projectId'], additionalProperties: false,
             properties: { projectId: { type: 'string', pattern: '^[a-f0-9]{32}$' } } }
         },
+        {
+          name: 'nyaninja.terminal.execute',
+          description: 'Execute a command in the project persistent Linux container (terminal session, workspace, Blender available). No Grok inference. Requires explicit terminal.execute grant.',
+          annotations: { readOnlyHint: false },
+          inputSchema: {
+            type: 'object',
+            required: ['projectId', 'command'],
+            additionalProperties: false,
+            properties: {
+              projectId: { type: 'string', pattern: '^[a-f0-9]{32}$' },
+              command: { type: 'string', minLength: 1, maxLength: 8000 },
+              cwd: { type: 'string', pattern: '^/workspace(/[A-Za-z0-9._-]{1,120}){0,8}$' },
+              timeoutSeconds: { type: 'integer', minimum: 1, maximum: 120 }
+            }
+          }
+        },
         { name: 'nyaninja.workspace.list', description: 'List project workspace files.', inputSchema: { type: 'object', required: ['projectId'] } },
         {
           name: 'nyaninja.workspace.read',
@@ -430,6 +446,33 @@ async function handleDelegatedMcp(request, env) {
         return rpc({ content: [{ type: 'text', text: JSON.stringify(observation) }] });
       } catch {
         return rpc(null, { code: -32002, message: 'COMPUTER_OBSERVATION_UNAVAILABLE' });
+      }
+    }
+    if (name === 'nyaninja.terminal.execute') {
+      if (typeof args.projectId !== 'string' || !/^[a-f0-9]{32}$/.test(args.projectId) ||
+          typeof args.command !== 'string' || !args.command.trim() || args.command.length > 8000 ||
+          (args.cwd !== undefined && (typeof args.cwd !== 'string' || !args.cwd.startsWith('/workspace'))) ||
+          (args.timeoutSeconds !== undefined && (!Number.isInteger(args.timeoutSeconds) || args.timeoutSeconds < 1 || args.timeoutSeconds > 120)) ||
+          Object.keys(args).some(key => !['projectId', 'command', 'cwd', 'timeoutSeconds'].includes(key))) {
+        return rpc(null, { code: -32602, message: 'INVALID_ARGUMENTS' });
+      }
+      const access = await authorizeProjectOrGrant(request, args.projectId, env, 'terminal.execute');
+      if (access.response) return rpc(null, { code: -32001, message: 'TERMINAL_EXECUTE_DENIED' });
+      try {
+        const namespace = await access.project.getProjectExecutionNamespaceId({ projectId: args.projectId });
+        if (typeof namespace !== 'string' || !/^exec-[a-f0-9]{64}$/.test(namespace)) {
+          return rpc(null, { code: -32002, message: 'TERMINAL_NAMESPACE_UNAVAILABLE' });
+        }
+        const agent = env.NYANINJA_EXECUTION.getByName(namespace);
+        const result = await agent.executeDelegatedTerminal({
+          command: args.command,
+          cwd: args.cwd || '/workspace',
+          timeoutSeconds: args.timeoutSeconds || 60,
+          session: true
+        });
+        return rpc({ content: [{ type: 'text', text: JSON.stringify(result) }] });
+      } catch (error) {
+        return rpc(null, { code: -32002, message: String(error?.message ?? 'TERMINAL_EXECUTE_FAILED').slice(0, 80) });
       }
     }
     if (name === 'nyaninja.workspace.list') {

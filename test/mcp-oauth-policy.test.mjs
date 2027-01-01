@@ -82,3 +82,19 @@ test('Computer observation discovery requires explicit consent', () => {
     ...auth, props: { projectId, computerObserve: true }
   }), tools);
 });
+
+test('Terminal execute requires explicit terminalExecute consent', () => {
+  const tools = [{ name: 'nyaninja.terminal.execute' }];
+  assert.deepEqual(filterOAuthMcpTools(tools, auth), []);
+  const withConsent = { ...auth, props: { ...auth.props, terminalExecute: true } };
+  assert.equal(authorizeOAuthMcpCall({
+    auth: withConsent, tool: 'nyaninja.terminal.execute', args: { projectId }
+  }).authorized, true);
+  assert.deepEqual(filterOAuthMcpTools(tools, withConsent), tools);
+});
+
+test('Terminal execute denied without the prop even if scope present', () => {
+  assert.equal(authorizeOAuthMcpCall({
+    auth, tool: 'nyaninja.terminal.execute', args: { projectId }
+  }).authorized, false);
+});

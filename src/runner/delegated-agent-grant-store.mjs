@@ -11,10 +11,10 @@ const MAX_TTL_MS = 2 * 60 * 60 * 1000;
 const DEFAULT_BUDGET_USD = 0.25;
 const MAX_BUDGET_USD = 1;
 export const DELEGATED_AGENT_SCOPES = Object.freeze([
-  'chat', 'mission.read', 'credits.read', 'github.read', 'workspace.read', 'computer.observe'
+  'chat', 'mission.read', 'credits.read', 'github.read', 'workspace.read', 'computer.observe', 'terminal.execute'
 ]);
 
-/** Chat tools a delegated grant may see. Write, terminal and writeback stay owner-only. */
+/** Chat tools a delegated grant may see. Terminal execution is a separate opt-in scope. */
 export function delegatedGrantChatCapabilities(grant) {
   const scopes = new Set(Array.isArray(grant?.scopes) ? grant.scopes : []);
   const capabilities = [];
