@@ -108,9 +108,10 @@ export function measureCandidate(metrics, { receipts = [], observation, geometry
       value = geometry?.pairs?.find(row => row.kind === 'non_penetration' && [row.a, row.b].includes(a) && [row.a, row.b].includes(b))?.distance;
     } else if (kind === 'result') value = output('run_isolated_script')?.result?.[a];
     else if (kind === 'structure') {
-      value = verification && ['passed', 'failed'].includes(verification.status)
-        ? (verification.unsatisfied?.length ?? 0) + (verification.missing?.length ?? 0) : null;
-    } else if (kind === 'visual') value = visual?.status === 'measured' ? (visual.defects?.length ?? 0) : null;
+      value = verification && ['passed', 'failed'].includes(verification.status) &&
+        Array.isArray(verification.unsatisfied) && Array.isArray(verification.missing)
+        ? verification.unsatisfied.length + verification.missing.length : null;
+    } else if (kind === 'visual') value = visual?.status === 'measured' && Array.isArray(visual.defects) ? visual.defects.length : null;
     else if (kind === 'deviation') {
       const receipt = constructionReceipt(receipts, a);
       value = receipt?.deviation?.[b] ?? (b === 'p95' ? receipt?.tradeoff?.deviationP95 : null);
