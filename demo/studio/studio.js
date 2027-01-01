@@ -498,6 +498,8 @@ function renderProjectTitle(){
  const stored=knownProjects().find(item=>item.id===projectId)?.title||"";
  const title=stored;
  $("#newMissionButton").hidden=landingDraft;
+ const newLabel=$("#newProjectButton span");
+ if(newLabel)newLabel.textContent=landingDraft?"Ny chatt":"Nytt projekt";
  $("#quickChat").hidden=landingDraft;
  el.textContent=title||"Nytt projekt";el.title=title||"Aktuellt projekt";
  syncCrumbs();
@@ -654,8 +656,7 @@ const missionStorageKey="nyaninja.mission.v1:"+projectId;
 const missionConfirmationKey=missionStorageKey+":confirmed";
 function setMissionLocation(missionId=null,owner=projectId){
  const url=new URL(location.href);
- if(!landingDraft)url.searchParams.delete("new");
- else if(owner!==projectId)url.searchParams.delete("new");
+ if(!landingDraft||owner!==projectId)url.searchParams.delete("new");
  if(!landingDraft||owner!==projectId)url.searchParams.set("projectId",owner);
  if(typeof missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId))url.searchParams.set("mission",missionId);
  else url.searchParams.delete("mission");
@@ -3764,7 +3765,7 @@ function fillHistory(){
   fetchMissions(id).then(rows=>{state.missions=rows;}).catch(()=>{state.error=true;}).finally(()=>{
    historyWorkers--;state.loading=false;
    fillHistory();
-   if(!historyRevoked&&(!historyWorkers||state.open))renderMissionLibrary();
+   if(!historyRevoked&&(!projectView||state.open))renderMissionLibrary();
   });
  }
 }
@@ -4073,9 +4074,8 @@ async function openSavedMission(missionId){
  }
 }
 function startNewMission({quiet=false}={}){
- if(!quiet&&!allowChatChange())return;
- if(quiet)cancelChatSelection();
- if(!quiet)resetChatDraft();
+ if(!quiet){if(!allowChatChange())return;resetChatDraft();}
+ else cancelChatSelection();
  $("#missionLibrarySearch").value="";
  if(projectView)selectHistoryView(false);
  if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
@@ -4608,7 +4608,25 @@ function openRequestedStartupProject(){
  if(!requestedStartupProjectId||requestedStartupProjectId===projectId||!projectKeyFor(requestedStartupProjectId))return false;
  return switchProject(requestedStartupProjectId,{missionId:requestedStartupMissionId});
 }
-void Promise.resolve(window.nyaNinjaWorkspaceReady).catch(()=>null).then(()=>openRequestedStartupProject()?null:restoreChatSession()).then(async()=>{renderProjectTitle();await resumeFreshProjectDraft();await loadMissionLibrary();workspacePanel.refresh();window.nyaNinjaRememberWorkspaceActive?.();});
+// An explicit deep link with a locally bound key can read its journal in
+// parallel with workspace setup. Never apply it after another selection.
+async function openInitialConversation(){
+ const initial=activeMissionId;
+ const generation=chatRestoreGeneration;
+ const direct=initial&&requestedStartupProjectId===projectId&&initial===requestedStartupMissionId;
+ const reading=direct?loadAllMissionChat(initial).catch(()=>null):null;
+ if(direct)$("#chatLoading").hidden=false;
+ try{
+  await Promise.resolve(window.nyaNinjaWorkspaceReady).catch(()=>null);
+  if(openRequestedStartupProject())return;
+  const loaded=await reading;
+  if(historyRevoked||initial!==activeMissionId||generation!==chatRestoreGeneration||chatSelection)return;
+  if(initial)await restoreChatSession({loadedChat:loaded?.ok?loaded:null});
+ }finally{
+  if(direct&&!chatSelection)$("#chatLoading").hidden=true;
+ }
+}
+void openInitialConversation().then(async()=>{renderProjectTitle();await resumeFreshProjectDraft();await loadMissionLibrary();workspacePanel.refresh();window.nyaNinjaRememberWorkspaceActive?.();});
 let sharedFollowBusy=false,sharedChatFingerprint="",sharedBudgetFingerprint="";
 function studioIdleForSharedFollow(){
  if(pendingHandoff||$("#commandForm")?.classList.contains("busy"))return false;

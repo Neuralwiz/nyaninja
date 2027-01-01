@@ -2482,6 +2482,12 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
     left: max(12px, env(safe-area-inset-left, 0px));
   }
   .quick-chat { display: none; }
+  .studio:not(.studio-open, .preview-active, .preview-expanded) .quick-chat:not([hidden]) {
+    display: grid;
+    place-items: center;
+    top: calc(var(--safe-top) + 10px);
+    left: calc(max(12px, env(safe-area-inset-left, 0px)) + var(--control-touch) + 8px);
+  }
   .studio-toggle {
     top: calc(var(--safe-top) + 10px);
     right: max(12px, env(safe-area-inset-right, 0px));
