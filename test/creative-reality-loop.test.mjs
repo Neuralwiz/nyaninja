@@ -116,6 +116,15 @@ test('measured disconnections propose independent corrections without replacing 
   assert.deepEqual(repair.operations.map(row => row.args.name), ['Claw', 'Feeler']);
   assert.deepEqual(repair.operations[0].args.location, [0.6, 0, 0.3]);
   assert.deepEqual(repair.operations[1].args.location, [-0.6, 0, 0.3]);
+  for (const defect of grounded.defects) {
+    const hypothesis = formulateCreativeRepairHypothesis({ defect, repair });
+    assert.equal(hypothesis.intervention?.args.name, defect.object);
+    const reordered = { ...repair, operations: [...repair.operations].reverse() };
+    assert.deepEqual(formulateCreativeRepairHypothesis({ defect, repair: reordered }).intervention, hypothesis.intervention);
+    assert.equal(formulateCreativeRepairHypothesis({ defect: { ...defect, workspaceRevision: 8 }, repair }).intervention, null);
+    assert.equal(formulateCreativeRepairHypothesis({ defect, repair: { ...repair, operationBindings: [] } }).intervention, null);
+    assert.equal(formulateCreativeRepairHypothesis({ defect, repair: { ...repair, operations: [] } }).intervention, null);
+  }
   assert.equal(repair.regenerateEntireAsset, false);
   assert.equal(repair.preserveUnaffected, true);
   assert.equal(repair.independentVerification, 'not_run');
