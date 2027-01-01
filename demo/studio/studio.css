@@ -2724,19 +2724,6 @@ html.keyboard-open .studio .project-preview.active.browser-live iframe { min-hei
   .project-preview.active iframe { min-width: 0; min-height: 0; max-width: 100%; }
 }
 
-/* 12. Motion preferences (keep last) --------------------------------------- */
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: .001ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: .001ms !important;
-    scroll-behavior: auto !important;
-  }
-  .studio.preview-expanded .studio-header { transition: none; }
-  .studio-rail, .starter, .prompt-row, .send { animation: none; transition: none; }
-  .starter:active { transform: none; }
-}
-
 /* Conversation navigation. Only the history scrolls on a normal-height display. */
 .rail-views {
   display: flex;
@@ -2760,7 +2747,6 @@ html.keyboard-open .studio .project-preview.active.browser-live iframe { min-hei
 .rail-more:hover { background: var(--ink-2); }
 .rail-chat-title small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--text-4); font-size: var(--fs-xs); font-weight: 400; }
 .rail-scroll { scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
-.rail-chat-open { padding-right: 8px; }
 .rail-chat-open .rail-chat-when { display: none; }
 .rail-chat-title { line-height: 1.5; }
 .rail-chat .rail-chat-open { padding-right: 36px; }
@@ -2786,4 +2772,17 @@ html.keyboard-open .studio .project-preview.active.browser-live iframe { min-hei
 @media (hover: none), (pointer: coarse) {
   .rail-chat .rail-chat-open { padding-right: 8px; }
   .rail-views button, .rail-more { min-height: 44px; }
+}
+
+/* 12. Motion preferences (keep last) --------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+    scroll-behavior: auto !important;
+  }
+  .studio.preview-expanded .studio-header { transition: none; }
+  .studio-rail, .starter, .prompt-row, .send { animation: none; transition: none; }
+  .starter:active { transform: none; }
 }

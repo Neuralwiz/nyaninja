@@ -498,6 +498,7 @@ function renderProjectTitle(){
  const stored=knownProjects().find(item=>item.id===projectId)?.title||"";
  const title=stored;
  $("#newMissionButton").hidden=landingDraft;
+ $("#newMissionButton").disabled=landingDraft;
  const newLabel=$("#newProjectButton span");
  if(newLabel)newLabel.textContent=landingDraft?"Ny chatt":"Nytt projekt";
  $("#quickChat").hidden=landingDraft;
@@ -3455,10 +3456,15 @@ async function restoreChatSession({showError=false,sharedRefresh=false,loadedCha
  const generation=++chatRestoreGeneration;
  const restoringMissionId=activeMissionId;
  try{
-  const loaded=loadedChat??await loadAllMissionChat(restoringMissionId);
+  const firstRead=generation===1&&restoringMissionId===requestedStartupMissionId&&!loadedChat?openingJournal:null;
+  openingJournal=null;
+  const early=firstRead?await firstRead:null;
+  if(firstRead&&!chatSelection)$("#chatLoading").hidden=true;
+  if(historyRevoked||generation!==chatRestoreGeneration||activeMissionId!==restoringMissionId)return false;
+  const loaded=loadedChat??(early?.ok?early:await loadAllMissionChat(restoringMissionId));
   if(!loaded.ok){if(showError)toast("Historiken kunde inte hämtas från projektjournalen.");return false;}
   const payload=loaded.payload;
-  if(generation!==chatRestoreGeneration||activeMissionId!==restoringMissionId||projectId!==restoringProjectId)return false;
+  if(generation!==chatRestoreGeneration||activeMissionId!==restoringMissionId||projectId!==restoringProjectId||historyRevoked)return false;
   if(payload.mission?.projectId&&payload.mission.projectId!==restoringProjectId)return false;
   if(sharedRefresh&&!studioIdleForSharedFollow())return false;
   if(payload.budget&&typeof payload.budget==="object")applyMissionBudget(payload.budget);
@@ -3828,7 +3834,7 @@ function syncCrumbs(){
  const norm=text=>String(text||"").replace(/\s+/g," ").trim().toLocaleLowerCase("sv");
  const chat=norm($("#headerChatTitle")?.textContent),project=norm($("#projectTitle")?.textContent);
  const identical=Boolean(chat&&project)&&chat===project;
- const generatedPrefix=project.length>=12&&(chat.startsWith(project+" ")||chat.startsWith(project+",")||(project.length>=50&&chat.startsWith(project)));
+ const generatedPrefix=project.length>=12&&(chat.startsWith(project+" ")||chat.startsWith(project+",")||(project.length>=50&&shortProjectTitle(chat)===project));
  brand.classList.toggle("crumb-same",identical||generatedPrefix);
 }
 async function fetchMissions(id){
@@ -4010,6 +4016,7 @@ let chatMenuRefresh=0;
 function refreshChatMenu(){clearTimeout(chatMenuRefresh);chatMenuRefresh=setTimeout(()=>loadMissionLibrary(),600);}
 let chatSelection=null;
 function cancelChatSelection(){
+ openingJournal=null;
  chatSelection?.abort();
  chatSelection=null;
  $("#chatLog").removeAttribute("aria-busy");
@@ -4542,7 +4549,10 @@ function setStudioMenu(open,{remember=true,focus=true}={}){
  }
  if(open){fillHistory();if(!missionLibraryMissions.length&&!missionLibraryLoading)loadMissionLibrary();}
  if(!focus)return;
- if(open)menu.querySelector("button:not([disabled]):not([hidden]),a:not([hidden])")?.focus();
+ if(open){
+  $("#newMissionButton").disabled=landingDraft;
+  menu.querySelector("button:not([disabled]),a:not([hidden])")?.focus();
+ }
  else toggle.focus();
 }
 function railPreferredOpen(){try{return localStorage.getItem(RAIL_PREF_KEY)==="open";}catch{return false;}}
@@ -4608,25 +4618,14 @@ function openRequestedStartupProject(){
  if(!requestedStartupProjectId||requestedStartupProjectId===projectId||!projectKeyFor(requestedStartupProjectId))return false;
  return switchProject(requestedStartupProjectId,{missionId:requestedStartupMissionId});
 }
-// An explicit deep link with a locally bound key can read its journal in
-// parallel with workspace setup. Never apply it after another selection.
-async function openInitialConversation(){
- const initial=activeMissionId;
- const generation=chatRestoreGeneration;
- const direct=initial&&requestedStartupProjectId===projectId&&initial===requestedStartupMissionId;
- const reading=direct?loadAllMissionChat(initial).catch(()=>null):null;
- if(direct)$("#chatLoading").hidden=false;
- try{
-  await Promise.resolve(window.nyaNinjaWorkspaceReady).catch(()=>null);
-  if(openRequestedStartupProject())return;
-  const loaded=await reading;
-  if(historyRevoked||initial!==activeMissionId||generation!==chatRestoreGeneration||chatSelection)return;
-  if(initial)await restoreChatSession({loadedChat:loaded?.ok?loaded:null});
- }finally{
-  if(direct&&!chatSelection)$("#chatLoading").hidden=true;
- }
+// Start the explicit deep link read early. Only restore after workspace setup,
+// with the same project, selected mission and generation.
+let openingJournal=null;
+if(activeMissionId&&requestedStartupProjectId===projectId&&activeMissionId===requestedStartupMissionId){
+ $("#chatLoading").hidden=false;
+ openingJournal=loadAllMissionChat(activeMissionId).catch(()=>null);
 }
-void openInitialConversation().then(async()=>{renderProjectTitle();await resumeFreshProjectDraft();await loadMissionLibrary();workspacePanel.refresh();window.nyaNinjaRememberWorkspaceActive?.();});
+void Promise.resolve(window.nyaNinjaWorkspaceReady).catch(()=>null).then(()=>openRequestedStartupProject()?null:restoreChatSession()).then(async()=>{renderProjectTitle();await resumeFreshProjectDraft();await loadMissionLibrary();workspacePanel.refresh();window.nyaNinjaRememberWorkspaceActive?.();});
 let sharedFollowBusy=false,sharedChatFingerprint="",sharedBudgetFingerprint="";
 function studioIdleForSharedFollow(){
  if(pendingHandoff||$("#commandForm")?.classList.contains("busy"))return false;
