@@ -1868,10 +1868,7 @@ export function createApplicationBridgeTools({
         const hypotheses = (Array.isArray(grounded.defects) ? grounded.defects : [])
           .slice(0, 8)
           .map(defect => formulateCreativeRepairHypothesis({
-            defect, repair: repair.investigations.some(item => item.kind === defect.kind &&
-              item.object === defect.object && item.parent === defect.parent && item.jointConstraintParents)
-              ? { operations: [], investigations: repair.investigations }
-              : proposeTargetedRepairs({ grounded: { defects: [defect] }, observation: measuredObservation })
+            defect, repair: combinedRepair
           }));
         const measuredRenders = renders.filter(render => visual.views.some(view =>
           view.status === 'measured' && view.view === render.view && view.sha256 === render.sha256));
