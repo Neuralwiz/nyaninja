@@ -552,6 +552,20 @@ export function createApplicationBridgeTools({
     const currentMeasurement = op => receipts.findLast(item => item.op === op && item.status === 'ok' &&
       observation?.sceneDigest && item.output?.sceneDigest === observation.sceneDigest)?.output ?? null;
     const geometry = currentMeasurement('measure_geometry');
+    const sdfMeasurements = new Map();
+    for (const receipt of receipts) {
+      if (!['measure_coverage', 'measure_features'].includes(receipt.op) || receipt.status !== 'ok') continue;
+      const output = receipt.output;
+      if (!/^[a-f0-9]{64}$/.test(observation?.sceneDigest ?? '') ||
+          output?.sceneDigest !== observation.sceneDigest ||
+          !/^[a-f0-9]{64}$/.test(output.meshIdentity ?? '') ||
+          !observation.objects?.some(obj => obj.name === output.name && obj.meshIdentity === output.meshIdentity)) continue;
+      const previous = sdfMeasurements.get(output.name) ?? {};
+      sdfMeasurements.set(output.name, { ...previous, ...output });
+    }
+    const boundGeometry = sdfMeasurements.size
+      ? { ...(geometry ?? {}), sceneDigest: observation.sceneDigest, sdfMeasurements: [...sdfMeasurements.values()] }
+      : geometry;
     // verify_structure does not emit a digest; only use it if no subsequent
     // scene-changing operation could have invalidated its measurements.
     const structureIndex = receipts.findLastIndex(item => item.op === 'verify_structure' && item.status === 'ok');
@@ -561,7 +575,7 @@ export function createApplicationBridgeTools({
     if (geometry && structure) {
       // Footprint heuristics from verify_structure are diagnostic telemetry.
       // They must not upgrade measure_geometry ground_contact to passed.
-      geometry.structureVerification = structure;
+      boundGeometry.structureVerification = structure;
     }
     const motion = currentMeasurement('sample_motion');
     const samples = Array.isArray(motion?.samples) ? motion.samples : [];
@@ -588,7 +602,7 @@ export function createApplicationBridgeTools({
       }
     }
     return {
-      geometryMeasurements: geometry,
+      geometryMeasurements: boundGeometry,
       motionMeasurement: motion ? {
         status: motion.status === 'not_run' ? 'not_run' : 'measured',
         displaced,
@@ -903,6 +917,7 @@ export function createApplicationBridgeTools({
           applicationState: state,
           observation: {
             ...observation,
+            workspaceRevision,
             geometryMeasurements: extras.geometryMeasurements,
             motionMeasurement: extras.motionMeasurement
           },
@@ -1644,7 +1659,7 @@ export function createApplicationBridgeTools({
             ...(output.reason ? { reason: output.reason } : {})
           })),
           memory: projectCreativeMemory({ observation, workspaceRevision, previous: baselineMemory(ran.result) }),
-          observation,
+          observation: { ...observation, workspaceRevision },
           ...structural,
           glbSha256: boundGlbSha256,
           isolateVerification: isolateVerification === true,
@@ -1841,7 +1856,8 @@ export function createApplicationBridgeTools({
           ? [{ kind: 'foot_sliding', bone: trial.bone, armature: trial.armature, plantTrial }] : [];
         const measuredObservation = {
           ...observation,
-          ...measurementExtras(invoked, observation, { workspaceRevision, glbSha256 })
+          ...measurementExtras(invoked, observation, { workspaceRevision, glbSha256 }),
+          workspaceRevision
         };
         const structural = await structuralFeedback(observation, boundRequirements, measurementExtras(invoked, observation, { workspaceRevision, glbSha256 }));
         const connectionDefects = (structural.structuralVerification?.unsatisfied ?? [])
@@ -1874,7 +1890,7 @@ export function createApplicationBridgeTools({
         const hypotheses = (Array.isArray(grounded.defects) ? grounded.defects : [])
           .slice(0, 8)
           .map(defect => formulateCreativeRepairHypothesis({
-            defect, repair: proposeTargetedRepairs({ grounded: { defects: [defect] }, observation: measuredObservation })
+            defect, repair: combinedRepair
           }));
         const measuredRenders = renders.filter(render => visual.views.some(view =>
           view.status === 'measured' && view.view === render.view && view.sha256 === render.sha256));
@@ -1986,7 +2002,8 @@ export function createApplicationBridgeTools({
             critic: {
               visualQuality: critic.visualQuality, independentVisualAssessment: critic.independentVisualAssessment,
               sceneDigest: critic.sceneDigest ?? null, workspaceRevision: critic.workspaceRevision ?? null,
-              renderSha256: critic.renderSha256 ?? []
+              renderSha256: critic.renderSha256 ?? [],
+              assessedRenders: critic.assessedRenders ?? []
             }
           }, fence());
         }
@@ -2006,7 +2023,7 @@ export function createApplicationBridgeTools({
           renderArtifactHashes: Object.freeze(measuredRenders.map(item => item.sha256)),
           visual,
           grounded,
-          observation,
+          observation: { ...observation, workspaceRevision },
           workspaceRevision,
           plantTrial,
           supportDiscovery: sampled?.supportDiscovery

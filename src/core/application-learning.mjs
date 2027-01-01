@@ -2,6 +2,12 @@
  * Application technique candidates for the existing Skill Engine.
  * Successful operations never inherit permission or verification.
  */
+export const CREATIVE_DOMAINS = Object.freeze(['geometry', 'uv', 'materials', 'rig', 'animation', 'placement', 'presentation']);
+export function normalizeTechniqueDependencies(value) {
+  if (!Array.isArray(value) || !value.length || value.some(key => !CREATIVE_DOMAINS.includes(key))) return null;
+  return Object.freeze([...new Set(value)].sort());
+}
+
 export function proposeApplicationTechnique({
   applicationId,
   operationId,
@@ -9,7 +15,8 @@ export function proposeApplicationTechnique({
   evidenceDigests = [],
   toolchainVersion = null,
   scope = 'application.construct',
-  falsifiers = []
+  falsifiers = [],
+  domainDependencies = null
 } = {}) {
   if (typeof applicationId !== 'string' || typeof operationId !== 'string') {
     throw new Error('APPLICATION_TECHNIQUE_INVALID');
@@ -31,6 +38,7 @@ export function proposeApplicationTechnique({
     evidenceDigests: Object.freeze([...evidenceDigests].slice(0, 12)),
     toolchainVersion,
     scope,
+    domainDependencies: normalizeTechniqueDependencies(domainDependencies),
     falsifiers: Object.freeze((falsifiers.length ? falsifiers : [
       'Independent scene observation fails',
       'Artifact hash mismatch',
@@ -48,18 +56,21 @@ export function proposeCreativeTechnique({
   applicationId = 'blender',
   evidenceDigests = [],
   toolchainVersion = null,
-  prerequisites = []
+  prerequisites = [],
+  domainDependencies = null
 } = {}) {
-  const scopes = new Set([
-    'organic_geometry',
-    'material_development',
-    'anatomy_aware_rigging',
-    'animation_repair',
-    'rendering',
-    'visual_defect_diagnosis',
-    'targeted_refinement'
-  ]);
-  if (!scopes.has(kind)) throw new Error('CREATIVE_TECHNIQUE_KIND_INVALID');
+  const legacyDependencies = {
+    organic_geometry: ['geometry'],
+    material_development: ['geometry', 'uv', 'materials'],
+    anatomy_aware_rigging: ['geometry', 'rig'],
+    animation_repair: ['geometry', 'rig', 'animation', 'placement'],
+    rendering: CREATIVE_DOMAINS,
+    visual_defect_diagnosis: CREATIVE_DOMAINS,
+    targeted_refinement: CREATIVE_DOMAINS
+  };
+  if (typeof kind !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/.test(kind)) throw new Error('CREATIVE_TECHNIQUE_KIND_INVALID');
+  const dependencies = normalizeTechniqueDependencies(domainDependencies ?? (Object.hasOwn(legacyDependencies, kind) ? legacyDependencies[kind] : null));
+  if (!dependencies) throw new Error('CREATIVE_TECHNIQUE_DEPENDENCIES_REQUIRED');
   return proposeApplicationTechnique({
     applicationId,
     operationId: kind,
@@ -67,6 +78,7 @@ export function proposeCreativeTechnique({
     evidenceDigests,
     toolchainVersion,
     scope: 'creative.' + kind,
+    domainDependencies: dependencies,
     falsifiers: [
       'Independent visual measurement fails',
       'Scene digest mismatch',

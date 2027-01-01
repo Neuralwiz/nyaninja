@@ -98,3 +98,19 @@ test('baseline-dominated candidates are not mistaken for Pareto trade-offs', () 
   assert.deepEqual(r.frontier, []);
   assert.equal(r.selected, null);
 });
+
+test('explicit bounded resource constraints allow quality gains without relaxing quality gates', () => {
+  const baseline = obs('base', { deviation: 0.2, vertices: 8000 });
+  const quality = { key: 'deviation', direction: 'minimize' };
+  const resource = { key: 'vertices', direction: 'minimize', constraintOnly: true, upperBound: 12000 };
+  const run = (metrics, objectives = [quality, resource]) =>
+    evaluateGeometryTradeoffs({ baseline, candidates: [obs('candidate', metrics)], objectives });
+  assert.equal(run({ deviation: 0.13, vertices: 10000 }).selected, 'candidate');
+  assert.equal(run({ deviation: 0.13, vertices: 12001 }).status, 'no_feasible_candidate');
+  assert.equal(run({ deviation: 0.21, vertices: 7000 }).selected, null);
+  assert.equal(run({ deviation: 0.2, vertices: 7000 }).selected, null);
+  assert.equal(run({ deviation: 0.13, vertices: 10000 }, [quality, { ...resource, constraintOnly: false }]).selected, null);
+  assert.equal(run({ deviation: 0.13, vertices: 10000 }, [quality, { ...resource, upperBound: undefined }]).status, 'not_run');
+  assert.equal(run({ deviation: 0.13, vertices: 10000 }, [resource]).status, 'not_run');
+  assert.equal(run({ deviation: 0.13, vertices: 10000 }, [quality, { ...resource, maxRegression: 1000 }]).status, 'no_feasible_candidate');
+});

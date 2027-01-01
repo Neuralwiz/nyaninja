@@ -186,7 +186,23 @@ export async function handleProjectWorkspaceReadRoutes(request, env, url, parts,
         const more = version == null
           ? await access.project.readWorkspaceFile({ path, offset: nextOffset, maxChars: 24_000 })
           : await access.project.readWorkspaceFileVersion({ path, version, offset: nextOffset, maxChars: 24_000 });
-        if (!more) break;
+        if (!more ||
+            more.sha256 !== read.sha256 ||
+            more.version !== read.version ||
+            more.path !== read.path) {
+          return response(409, {
+            ok: false,
+            error: 'PROJECT_WORKSPACE_FILE_CHANGED'
+          });
+        }
+        if (more.nextOffset != null &&
+            (!Number.isSafeInteger(more.nextOffset) ||
+             more.nextOffset <= nextOffset)) {
+          return response(503, {
+            ok: false,
+            error: 'PROJECT_WORKSPACE_OFFSET_INVALID'
+          });
+        }
         content += more.content ?? '';
         nextOffset = more.nextOffset;
       }

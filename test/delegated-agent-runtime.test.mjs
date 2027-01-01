@@ -146,3 +146,265 @@ test('only the owner key may lower a durable mission cost cap', async () => {
   assert.equal(caps.length, 1);
   assert.equal(owner.body.error, 'CHAT_MISSION_COST_CAP_UNAVAILABLE');
 });
+
+test('MCP negotiates supported protocol versions', async () => {
+  const { env } = runtimeEnv();
+  for (const version of ['2024-11-05', '2025-03-26']) {
+    const result = await parsed(await handleRepairControlRequest(
+      new Request('https://repair.example/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: { protocolVersion: version }
+        })
+      }), env));
+    assert.equal(result.body.result.protocolVersion, version);
+    assert.equal(result.body.id, 1);
+  }
+});
+
+test('MCP initialized notification returns empty 202', async () => {
+  const { env } = runtimeEnv();
+  const result = await handleRepairControlRequest(
+    new Request('https://repair.example/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        method: 'notifications/initialized'
+      })
+    }), env);
+  assert.equal(result.status, 202);
+  assert.equal(await result.text(), '');
+});
+
+test('MCP ping preserves request identity', async () => {
+  const { env } = runtimeEnv();
+  const result = await parsed(await handleRepairControlRequest(
+    new Request('https://repair.example/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0', id: 'probe', method: 'ping'
+      })
+    }), env));
+  assert.equal(result.body.id, 'probe');
+  assert.deepEqual(result.body.result, {});
+});
+
+test('MCP rejects invalid JSON-RPC versions', async () => {
+  const { env } = runtimeEnv();
+  const result = await parsed(await handleRepairControlRequest(
+    new Request('https://repair.example/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '1.0', id: 1, method: 'ping'
+      })
+    }), env));
+  assert.equal(result.body.error.code, -32600);
+});
+
+function workspaceMcpFixture(scopes = ['workspace.read']) {
+  const { env, store } = runtimeEnv();
+  const stub = env.REPAIR_COORDINATOR.getByName();
+  const token = store.mint({
+    projectId, scopes, budgetUsd: 0.2, ttlMs: 60_000
+  });
+  const calls = [];
+  stub.readWorkspaceFile = async input => {
+    calls.push(input);
+    return {
+      path: input.path,
+      content: 'export const verified = true;',
+      sha256: 'a'.repeat(64),
+      version: 1,
+      size: 29,
+      nextOffset: null
+    };
+  };
+  const send = async (args, grant = token.token) => {
+    const result = await parsed(await handleRepairControlRequest(
+      new Request('https://repair.example/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-nyaninja-agent-grant': grant
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'nyaninja.workspace.read',
+            arguments: args
+          }
+        })
+      }), env));
+    return result.body;
+  };
+  return { env, store, stub, token, calls, send };
+}
+
+test('MCP reads project source without model inference', async () => {
+  const { env, send, calls } = workspaceMcpFixture();
+  delete env.XAI_API_KEY;
+  const result = await send({
+    projectId, path: 'src/main.js'
+  });
+  assert.equal(result.result?.isError, false);
+  const payload = JSON.parse(result.result.content[0].text);
+  assert.equal(payload.file.content, 'export const verified = true;');
+  assert.equal(payload.file.sha256, 'a'.repeat(64));
+  assert.equal(payload.file.version, 1);
+  assert.equal(calls.length, 1);
+});
+
+test('MCP denies file access outside grant scope', async () => {
+  const { send, calls } = workspaceMcpFixture(['credits.read']);
+  const result = await send({
+    projectId, path: 'src/main.js'
+  });
+  assert.equal(result.result?.isError, true);
+  assert.equal(calls.length, 0);
+});
+
+test('MCP denies revoked workspace grants', async () => {
+  const { send, calls, store, token } = workspaceMcpFixture();
+  store.revoke({ projectId, grantId: token.grantId });
+  const result = await send({
+    projectId, path: 'src/main.js'
+  });
+  assert.equal(result.result?.isError, true);
+  assert.equal(calls.length, 0);
+});
+
+test('MCP rejects traversal paths before reading', async () => {
+  const { send, calls } = workspaceMcpFixture();
+  const result = await send({
+    projectId, path: '../secrets'
+  });
+  assert.equal(result.result?.isError, true);
+  assert.equal(calls.length, 0);
+});
+
+test('MCP rejects invalid project identifiers', async () => {
+  const { send, calls } = workspaceMcpFixture();
+  const result = await send({
+    projectId: '../other', path: 'src/main.js'
+  });
+  assert.equal(result.error?.code, -32602);
+  assert.equal(calls.length, 0);
+});
+
+test('MCP rejects mixed workspace file revisions', async () => {
+  const { send, stub } = workspaceMcpFixture();
+  stub.readWorkspaceFile = async ({ path, offset }) => ({
+    path,
+    content: offset === 0 ? 'first' : 'second',
+    sha256: (offset === 0 ? 'a' : 'b').repeat(64),
+    version: offset === 0 ? 1 : 2,
+    size: 11,
+    nextOffset: offset === 0 ? 5 : null
+  });
+  const result = await send({
+    projectId, path: 'src/main.js'
+  });
+  assert.equal(result.result?.isError, true);
+  const payload = JSON.parse(result.result.content[0].text);
+  assert.equal(payload.error, 'PROJECT_WORKSPACE_FILE_CHANGED');
+});
+
+async function callMcpContinuation(env, args, headers = {}) {
+  const result = await parsed(await handleRepairControlRequest(
+    new Request('https://repair.example/mcp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...headers
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'nyaninja.mission.continue',
+          arguments: args
+        }
+      })
+    }), env));
+  return result.body;
+}
+
+test('MCP continuation requires authentication', async () => {
+  const { env } = runtimeEnv();
+  const result = await callMcpContinuation(env, {
+    projectId, missionId: 'grant-mission'
+  });
+  assert.equal(result.error?.message, 'PROJECT_ACCESS_KEY_REQUIRED');
+});
+
+test('MCP continuation denies delegated grants', async () => {
+  const { env, store } = runtimeEnv();
+  const grant = store.mint({
+    projectId,
+    scopes: ['mission.read'],
+    budgetUsd: 0.2,
+    ttlMs: 60_000
+  });
+  const result = await callMcpContinuation(env, {
+    projectId, missionId: 'grant-mission'
+  }, {
+    'x-nyaninja-agent-grant': grant.token
+  });
+  assert.equal(
+    result.error?.message,
+    'MISSION_CONTINUATION_OWNER_REQUIRED'
+  );
+});
+
+test('MCP continuation rejects caller supplied authority', async () => {
+  const { env } = runtimeEnv();
+  const result = await callMcpContinuation(env, {
+    projectId,
+    missionId: 'grant-mission',
+    autonomyLevel: 99,
+    approved: true
+  }, {
+    'x-nyaninja-project-key': projectKey
+  });
+  assert.equal(result.error?.code, -32602);
+});
+
+test('MCP continuation rejects invalid mission paths', async () => {
+  const { env } = runtimeEnv();
+  const result = await callMcpContinuation(env, {
+    projectId, missionId: '../other'
+  }, {
+    'x-nyaninja-project-key': projectKey
+  });
+  assert.equal(result.error?.code, -32602);
+});
+
+test('MCP continuation cannot bypass durable owner authorization', async () => {
+  const { env } = runtimeEnv();
+  const stub = env.REPAIR_COORDINATOR.getByName();
+  stub.getMissionContinuationAuthorization = async () => null;
+  let executions = 0;
+  stub.claimMissionContinuation = async () => {
+    executions++;
+    throw new Error('UNAUTHORIZED_EXECUTION');
+  };
+  const result = await callMcpContinuation(env, {
+    projectId, missionId: 'grant-mission'
+  }, {
+    'x-nyaninja-project-key': projectKey
+  });
+  assert.equal(result.result?.isError, true);
+  const payload = JSON.parse(result.result.content[0].text);
+  assert.equal(payload.error, 'MISSION_CONTINUATION_NOT_AUTHORIZED');
+  assert.equal(executions, 0);
+});

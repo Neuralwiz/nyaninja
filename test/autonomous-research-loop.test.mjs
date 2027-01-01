@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { planAutonomousResearch, verifyAutonomousResearchPlan, transitionResearchLifecycle } from '../src/reality/autonomous-research-loop.mjs';
 import { createAutonomousResearchTool, createResearchLifecycleTool } from '../src/core/mission-autonomous-research-tools.mjs';
-import { independentlyVerifyResearchResult } from '../src/reality/research-result-verifier.mjs';
+import { createHash } from 'node:crypto';
+import { independentlyVerifyResearchResult, verifyResearchVerificationReceipt, verifyDecisionBoundResearchResult } from '../src/reality/research-result-verifier.mjs';
 import { createResearchResultVerifierTool } from '../src/core/mission-research-verifier-tool.mjs';
 
 const packet = {
@@ -193,4 +194,68 @@ test('research lifecycle transitions stay unavailable without a trusted approval
   await assert.rejects(() => tool.execute({ planSha256: 'a'.repeat(64), current: 'proposed',
     next: 'approved', approvalReceiptSha256: 'b'.repeat(64), reason: 'Untrusted test request.' }),
   /RESEARCH_APPROVAL_VERIFIER_UNAVAILABLE/);
+});
+
+test('plan-bound decision value retains plan identity and never grants execution authority', async () => {
+  const { selectPlanBoundActiveResearchExperiment, evaluatePlanBoundResearchDecisionValue,
+    verifyPlanBoundResearchDecisionValue } = await import('../src/reality/active-experiment-selection.mjs');
+  const plan = planAutonomousResearch(packet);
+  const ids = plan.hypotheses.map(row => row.id);
+  const prior = ids.map(hypothesisId => ({ hypothesisId, probability: 0.5 }));
+  const candidate = plan.experimentPlan.ranked.find(row => row.id === 'matched-offline-sim');
+  const experiments = [{ id: candidate.id, costUnits: candidate.costUnits,
+    discriminates: candidate.discriminates,
+    outcomes: ids.map((_, i) => ({ id: 'outcome_' + i,
+      likelihoods: ids.map((hypothesisId, j) => ({ hypothesisId, probability: i === j ? 1 : 0 })) })) }];
+  const receipt = selectPlanBoundActiveResearchExperiment({ plan, prior, experiments, maxCostUnits: 5 });
+  const actions = ids.map((_, i) => ({ id: 'action_' + i,
+    utilities: Object.fromEntries(ids.map((id,j) => [id, i === j ? 1 : 0])) }));
+  const result = evaluatePlanBoundResearchDecisionValue({ plan, receipt, actions });
+  assert.equal(result.decision.selectedExperimentId, candidate.id);
+  assert.equal(result.changesAuthorized, false);
+  assert.equal(verifyPlanBoundResearchDecisionValue(JSON.parse(JSON.stringify(result)), plan, receipt), true);
+  assert.equal(verifyPlanBoundResearchDecisionValue({ ...result, changesAuthorized: true }, plan, receipt), false);
+  const changedPlan = planAutonomousResearch({ ...packet, budget: { maxExperiments: 1, maxCostUnits: 1 } });
+  assert.equal(verifyPlanBoundResearchDecisionValue(result, changedPlan, receipt), false);
+});
+
+test('decision-bound verification rejects another experiment and rehashed false numeric checks', async () => {
+  const { selectPlanBoundActiveResearchExperiment, evaluatePlanBoundResearchDecisionValue } =
+    await import('../src/reality/active-experiment-selection.mjs');
+  const plan = planAutonomousResearch(packet);
+  const ids = plan.hypotheses.map(row => row.id);
+  const candidate = plan.experimentPlan.ranked.find(row => row.id === 'matched-offline-sim');
+  const selection = selectPlanBoundActiveResearchExperiment({ plan,
+    prior: ids.map(hypothesisId => ({ hypothesisId, probability: 0.5 })),
+    experiments: [{ id: candidate.id, costUnits: candidate.costUnits, discriminates: candidate.discriminates,
+      outcomes: ids.map((_, i) => ({ id: 'outcome_' + i,
+        likelihoods: ids.map((hypothesisId, j) => ({ hypothesisId, probability: i === j ? 1 : 0 })) })) }],
+    maxCostUnits: 5 });
+  const decision = evaluatePlanBoundResearchDecisionValue({ plan, receipt: selection,
+    actions: ids.map((_, i) => ({ id: 'action_' + i,
+      utilities: Object.fromEntries(ids.map((id,j) => [id, i === j ? 1 : 0])) })) });
+  const verificationReceipt = independentlyVerifyResearchResult({ plan, experimentId: candidate.id,
+    evaluatorId: 'independent-evaluator-v1',
+    observations: [{ metric: 'thermal_margin', value: 6, unit: 'C', evidenceRef: 'thermal-measurement' }] });
+  const input = { plan, selection, decision, verificationReceipt, expectedDecisionSha256: decision.receiptSha256 };
+  assert.equal(verifyDecisionBoundResearchResult(input), true);
+  assert.equal(verifyDecisionBoundResearchResult({ ...input, expectedDecisionSha256: 'a'.repeat(64) }), false);
+  assert.equal(verifyDecisionBoundResearchResult({ ...input, expectedDecisionSha256: undefined }), false);
+  const other = independentlyVerifyResearchResult({ plan, experimentId: 'field-measurement',
+    evaluatorId: 'independent-evaluator-v1',
+    observations: [{ metric: 'heat_loss', value: 1, unit: 'W', evidenceRef: 'thermal-measurement' }] });
+  assert.equal(verifyResearchVerificationReceipt(other), true);
+  assert.equal(verifyDecisionBoundResearchResult({ ...input, verificationReceipt: other }), false);
+  const canonical = value => Array.isArray(value) ? '[' + value.map(canonical).join(',') + ']'
+    : value && typeof value === 'object' ? '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}'
+    : JSON.stringify(value);
+  const rehash = receipt => {
+    const { verificationSha256, ...body } = receipt;
+    return { ...body, verificationSha256: createHash('sha256').update(canonical(body)).digest('hex') };
+  };
+  const falsePass = rehash({ ...verificationReceipt, checks: [{ ...verificationReceipt.checks[0], observed: 1 }] });
+  assert.equal(verifyResearchVerificationReceipt(falsePass), false);
+  const changedThreshold = rehash({ ...verificationReceipt, checks: [{ ...verificationReceipt.checks[0], threshold: 1 }] });
+  assert.equal(verifyResearchVerificationReceipt(changedThreshold), true);
+  assert.equal(verifyDecisionBoundResearchResult({ ...input, verificationReceipt: changedThreshold }), false);
 });

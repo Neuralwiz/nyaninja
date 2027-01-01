@@ -79,7 +79,9 @@ async function requireSession(request, env, { allowMerged = false } = {}) {
   return { session, workspace, mergedInto: access.mergedInto || null };
 }
 
-export async function resolveWorkspaceProjectKey(request, env, projectId) {
+export async function resolveWorkspaceProjectKey(
+  request, env, projectId, { existingOnly = false } = {}
+) {
   const session = ownerWorkspaceSessionFromRequest(request);
   if (!session || !PROJECT_ID.test(projectId ?? '')) return null;
   try {
@@ -95,7 +97,9 @@ export async function resolveWorkspaceProjectKey(request, env, projectId) {
     const bound = binding?.workspaceId ?? null;
     const previous = binding?.previousWorkspaceId ?? null;
     if (bound && bound !== session.workspaceId && previous !== session.workspaceId) return null;
-    const authorized = await project.authorizeProjectAccess({ projectId, projectKey });
+    const authorized = existingOnly
+      ? await project.matchesProjectAccess({ projectId, projectKey })
+      : await project.authorizeProjectAccess({ projectId, projectKey });
     return authorized?.authorized ? projectKey : null;
   } catch {
     return null;
@@ -198,7 +202,7 @@ function accountHash(email) {
   return createHash('sha256').update('nyaninja:owner-access-email:v1:' + email).digest('hex');
 }
 
-async function readAccessEmail(request, env) {
+export async function readAccessEmail(request, env) {
   if (typeof env.verifyAccessIdentity === 'function') {
     const email = await env.verifyAccessIdentity(request);
     if (email == null) return null;

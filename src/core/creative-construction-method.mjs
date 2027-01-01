@@ -376,8 +376,20 @@ export function partSituationsFromMeasuredObservation(requirements, observation)
     const disconnected = uniqueMain
       ? names.some(name => !main.includes(name))
       : fragmented;
+    const sdf = names.length === 1 && Array.isArray(observation.geometryMeasurements?.sdfMeasurements) && observation.geometryMeasurements?.sceneDigest === observation.sceneDigest &&
+      /^[a-f0-9]{64}$/.test(observation.sceneDigest ?? '')
+      ? observation.geometryMeasurements.sdfMeasurements?.find(row =>
+        row?.name === names[0] && row.sceneDigest === observation.sceneDigest &&
+        /^[a-f0-9]{64}$/.test(row.meshIdentity ?? '') &&
+        observation.objects.some(obj => obj.name === row.name && obj.meshIdentity === row.meshIdentity))
+      : null;
+    const percent = sdf?.coverage?.percent;
     situations[binding.part] = situationFromMeasurement({
       object: names[0],
+      coveragePercent: sdf?.coverage?.independentOfMeshVertices === true && Number.isFinite(percent) && percent >= 0 && percent <= 100 ? percent : null,
+      lostFeatures: sdf?.featureReport?.lostFeatures,
+      thinWall: sdf?.featureReport?.thinWalls?.lost === true,
+      cavity: sdf?.featureReport?.cavities?.lostCavity === true,
       disconnected,
       hardTransition: hardTransitions.some(item => names.includes(item?.object) || names.includes(item?.name) || names.includes(item?.a) || names.includes(item?.b))
     });
@@ -554,9 +566,11 @@ export function selectGeometryAlgorithms({
       effects: ['process', 'workspace.write', 'application.mutate']
     });
   }
-  const compositionSteps = stages.slice(0, 4);
+  const compositionSteps = stages;
   const allowedEffects = ['process', 'workspace.write', 'application.mutate'];
-  const compatibility = compositionSteps.length >= 2
+  const compatibility = compositionSteps.length > 4
+    ? Object.freeze({ compatible: false, reason: 'COMPOSITION_STEP_COUNT_UNSUPPORTED' })
+    : compositionSteps.length >= 2
     ? assessAlgorithmCompositionCompatibility({
       steps: compositionSteps,
       resourceBudget: { timeoutMs: 180_000 },
@@ -579,7 +593,7 @@ export function selectGeometryAlgorithms({
     } catch (error) {
       composition = Object.freeze({
         ...composition,
-        status: 'compatible_unverified',
+        status: 'rejected',
         reason: String(error?.message ?? error).slice(0, 80),
         verification: 'not_run'
       });

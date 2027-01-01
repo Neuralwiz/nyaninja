@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { verifyAutonomousResearchPlan } from './autonomous-research-loop.mjs';
+import { verifyPlanBoundResearchDecisionValue } from './active-experiment-selection.mjs';
 
 const canonical = value => Array.isArray(value) ? '[' + value.map(canonical).join(',') + ']'
   : value && typeof value === 'object' ? '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}'
@@ -64,11 +65,42 @@ export function verifyResearchVerificationReceipt(receipt) {
           !Number.isFinite(check.threshold) || typeof check.observed !== 'number' ||
           !Number.isFinite(check.observed) || typeof check.unit !== 'string' ||
           !validId(check.evidenceRef))) return false;
+      if (check.status !== 'unknown') {
+        const passed = check.operator === 'gte' ? check.observed >= check.threshold
+          : check.operator === 'lte' ? check.observed <= check.threshold : check.observed === check.threshold;
+        if (check.status !== (passed ? 'pass' : 'fail')) return false;
+      }
     }
     const expectedVerdict = receipt.checks.some(check => check.status === 'fail') ? 'falsified'
       : receipt.checks.every(check => check.status === 'pass') ? 'criteria_satisfied' : 'inconclusive';
     if (receipt.verdict !== expectedVerdict) return false;
     const { verificationSha256, ...body } = receipt;
     return digest(body) === verificationSha256;
+  } catch { return false; }
+}
+
+/** Structural binding only. The expected decision hash must come from trusted
+ * execution history, not the result submitter. Source authentication and
+ * replay protection remain the responsibility of the learning admission gate. */
+export function verifyDecisionBoundResearchResult({ plan, selection, decision, verificationReceipt,
+  expectedDecisionSha256 } = {}) {
+  try {
+    if (!verifyPlanBoundResearchDecisionValue(decision, plan, selection) ||
+        decision.receiptSha256 !== expectedDecisionSha256 ||
+        !verifyResearchVerificationReceipt(verificationReceipt) ||
+        verificationReceipt.planSha256 !== plan.receiptSha256 ||
+        verificationReceipt.experimentId !== decision.decision.selectedExperimentId ||
+        verificationReceipt.verdict === 'inconclusive') return false;
+    const experiment = plan.experimentPlan.ranked.find(row => row.id === verificationReceipt.experimentId);
+    if (!experiment || !plan.experimentPlan.selected.includes(experiment.id) ||
+        verificationReceipt.checks.length !== experiment.acceptanceCriteria.length) return false;
+    const evidence = new Map(plan.knowledgeState.evidence.map(row => [row.id, row]));
+    return experiment.acceptanceCriteria.every(criteria => {
+      const check = verificationReceipt.checks.find(row => row.metric === criteria.metric);
+      const source = evidence.get(check?.evidenceRef);
+      return check && check.status !== 'unknown' && check.operator === criteria.operator &&
+        check.threshold === criteria.threshold && check.unit === criteria.unit &&
+        source && ['measured', 'published'].includes(source.status) && Boolean(source.sourceRef);
+    });
   } catch { return false; }
 }

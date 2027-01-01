@@ -263,17 +263,20 @@ test('scripted Blender fen-warden keeps measured parts, detects a defect and sur
     defects: [{ kind: 'unnatural_connection', object: 'Claw', parent: 'Carapace' }],
     observation: {
       sceneDigest: 'd'.repeat(64),
+      workspaceRevision: 1,
       objects: [
         { name: 'Carapace', type: 'MESH', meshIdentity: 'a'.repeat(64), worldBounds: { min: [-0.5, -0.4, 0.1], max: [0.1, 0.4, 0.45] } },
         { name: 'Claw', type: 'MESH', parent: 'Rig', location: [0.1, 0, 0], worldLocation: [1.4, 0, 0.26], meshIdentity: 'b'.repeat(64), worldBounds: { min: [1.24, -0.08, 0.2], max: [1.56, 0.08, 0.32] } }
       ]
     },
-    sceneDigest: 'd'.repeat(64)
+    sceneDigest: 'd'.repeat(64),
+    workspaceRevision: 1
   });
   const visualRepair = proposeTargetedRepairs({
     grounded,
     observation: {
       sceneDigest: 'd'.repeat(64),
+      workspaceRevision: 1,
       objects: [
         { name: 'Carapace', type: 'MESH', meshIdentity: 'a'.repeat(64), worldBounds: { min: [-0.5, -0.4, 0.1], max: [0.1, 0.4, 0.45] } },
         { name: 'Claw', type: 'MESH', parent: 'Rig', location: [0.1, 0, 0], worldLocation: [1.4, 0, 0.26], meshIdentity: 'b'.repeat(64), worldBounds: { min: [1.24, -0.08, 0.2], max: [1.56, 0.08, 0.32] } }

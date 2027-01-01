@@ -2,32 +2,58 @@ import { planAutonomousResearch, verifyAutonomousResearchPlan, transitionResearc
 import { verifyResearchVerificationReceipt } from '../reality/research-result-verifier.mjs';
 import { compactResearchPlanReceipt } from '../reality/research-journal-capsule.mjs';
 
+import { selectPlanBoundActiveResearchExperiment, evaluatePlanBoundResearchDecisionValue, verifyPlanBoundResearchDecisionValue } from '../reality/active-experiment-selection.mjs';
+
 const object = { type: 'object', additionalProperties: true };
 const array = { type: 'array', maxItems: 128, items: object };
 export function createAutonomousResearchTool({ emit } = {}) {
   if (typeof emit !== 'function') throw new Error('RESEARCH_LOOP_EMITTER_REQUIRED');
   return {
     name: 'mission_autonomous_research_plan',
-    description: 'Compile competing research hypotheses, adversarial counterexamples, bounded experiment proposals and explicit knowledge gaps into a replayable Mission research protocol. Does not execute experiments or assert scientific conclusions.',
+    description: 'Compile competing research hypotheses, adversarial counterexamples, bounded experiment proposals and explicit knowledge gaps into a replayable Mission research protocol. Optionally evaluates declared decision utilities against plan-bound experiment models. Advice is not execution permission. Does not execute experiments or assert scientific conclusions.',
     risk: 'read', version: '1.0.0', capabilities: ['mission.research'], effects: [],
     inputSchema: { type: 'object', properties: { question: { type: 'string', minLength: 1, maxLength: 1200 },
       hypotheses: { type: 'array', minItems: 2, maxItems: 6, items: object },
       challenges: { type: 'array', maxItems: 24, items: object },
       experiments: { type: 'array', minItems: 1, maxItems: 12, items: object },
-      evidence: array, budget: object },
+      evidence: array, budget: object,
+      decisionModel: { type: 'object', properties: { prior: array, experiments: array, actions: array,
+        maxCostUnits: { type: 'integer', minimum: 0, maximum: 100000 } },
+        required: ['prior','experiments','actions','maxCostUnits'], additionalProperties: false } },
       required: ['question','hypotheses','experiments','evidence','budget'], additionalProperties: false },
-    toReceiptOutput: ({ output }) => compactResearchPlanReceipt({ ...output, schema: output.schema ?? 'nyaninja/research/autonomous-loop/v1' }),
+    toReceiptOutput: ({ output }) => {
+      const { decisionAdvice, ...plan } = output;
+      return compactResearchPlanReceipt({ ...plan, schema: plan.schema ?? 'nyaninja/research/autonomous-loop/v1' });
+    },
     toModelOutput: ({ output, receipt }) => JSON.stringify({ output, receipt: receipt.id }),
     execute: async input => {
-      const plan = planAutonomousResearch(input);
+      const { decisionModel, ...planInput } = input;
+      const plan = planAutonomousResearch(planInput);
       if (!verifyAutonomousResearchPlan(plan)) throw new Error('RESEARCH_PLAN_VERIFICATION_FAILED');
       const receipt = { schema: plan.schema, receiptSha256: plan.receiptSha256, question: plan.question,
         hypotheses: plan.hypotheses, adversarialReview: plan.adversarialReview,
         experimentPlan: plan.experimentPlan, knowledgeState: plan.knowledgeState,
         lifecycle: plan.lifecycle, policy: plan.policy, caveat: plan.caveat };
+      let decisionAdvice;
+      if (decisionModel !== undefined) {
+        const { prior, experiments, actions, maxCostUnits } = decisionModel;
+        const selection = selectPlanBoundActiveResearchExperiment({ plan, prior, experiments, maxCostUnits });
+        const decision = evaluatePlanBoundResearchDecisionValue({ plan, receipt: selection, actions });
+        if (!verifyPlanBoundResearchDecisionValue(decision, plan, selection))
+          throw new Error('RESEARCH_DECISION_VERIFICATION_FAILED');
+        decisionAdvice = { selection, decision, changesAuthorized: false };
+      }
+      if (decisionAdvice) {
+        emit({ type: 'mission.research_decision_advised', status: 'observed',
+          researchPlanSha256: plan.receiptSha256,
+          selectionReceiptSha256: decisionAdvice.selection.receiptSha256,
+          decisionReceiptSha256: decisionAdvice.decision.receiptSha256,
+          recommendedExperimentId: decisionAdvice.decision.decision.selectedExperimentId,
+          changesAuthorized: false });
+      }
       emit({ type: 'mission.autonomous_research_proposed', status: 'observed',
         receiptSha256: plan.receiptSha256, receipt });
-      return receipt;
+      return decisionAdvice ? { ...receipt, decisionAdvice } : receipt;
     }
   };
 }

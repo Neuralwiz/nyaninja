@@ -353,7 +353,9 @@ export function compilePrimitiveConstructionOperations({
   operations.push({ op: 'inspect', args: {} });
   return Object.freeze({
     schema: 'nyaninja/construction-operations/v1',
-    operations: Object.freeze(operations.slice(0, 64)),
+    operations: Object.freeze(operations.length <= 64 ? operations : []),
+    status: operations.length <= 64 ? 'ready' : 'not_run',
+    ...(operations.length > 64 ? { reason: 'PRIMITIVE_OPERATION_BUDGET_EXCEEDED', requiredOperations: operations.length } : {}),
     executed: false,
     verification: 'not_run',
     qualityPath: 'primitive_baseline'
@@ -1097,6 +1099,8 @@ function compileSweptSkeletonOperations(geometry, selected, lod, requirements = 
     },
     { op: 'add_camera', args: { name: 'Camera', location: [2.4, -2.4, 1.4], lookAt: [0, 0, 0.42] } },
     { op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [2.2, -1.6, 2.2], energy: 900 } },
+    { op: 'measure_coverage', args: { name: 'Assembly' } },
+    { op: 'measure_features', args: { name: 'Assembly' } },
     { op: 'measure_geometry', args: {} },
     { op: 'inspect', args: {} }
   ];
@@ -1177,6 +1181,8 @@ function compileSmoothTransitionOperations(geometry, selected, lod) {
     },
     { op: 'add_camera', args: { name: 'Camera', location: [2.4, -2.4, 1.4], lookAt: [0, 0, 0.42] } },
     { op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [2.2, -1.6, 2.2], energy: 900 } },
+    { op: 'measure_coverage', args: { name: 'Assembly' } },
+    { op: 'measure_features', args: { name: 'Assembly' } },
     { op: 'measure_geometry', args: {} },
     { op: 'inspect', args: {} }
   ];
@@ -1303,6 +1309,7 @@ export function compileConstructionOperations({
   // anatomy or ground supports to make an incomplete brief appear complete.
   const ungrounded = [];
   if (!segments.length) ungrounded.push('NO_AUTHORED_SEGMENTS');
+  if (segments.length > 24) ungrounded.push('SKELETON_SEGMENT_LIMIT_EXCEEDED');
   if ((geometry.parts.some(part => part.branching) || geometry.parts.some(part => (part.modifiers ?? []).includes('branching')))
       && !segments.some(segment => segment.role === 'branch')
       && !geometry.parts.some(part => /(?:deck|platform|arch)/i.test(part.role))) {
@@ -1328,7 +1335,7 @@ export function compileConstructionOperations({
   }
   operations.push({
     op: 'build_skeleton',
-    args: { name: 'Body', semanticId: 'body', segments: segments.slice(0, 24), voxelSize: 0.028, groundZ: 0.0, displace: 0.012 }
+    args: { name: 'Body', semanticId: 'body', segments, voxelSize: 0.028, groundZ: 0.0, displace: 0.012 }
   });
   operations.push({ op: 'solve_ground_contact', args: { name: 'Body', groundZ: 0.0 } });
   operations.push({ op: 'shade_smooth', args: { name: 'Body' } });

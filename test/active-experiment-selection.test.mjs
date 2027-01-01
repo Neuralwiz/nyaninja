@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectActiveResearchExperiment, verifyActiveResearchSelection, updateActiveResearchPosterior } from '../src/reality/active-experiment-selection.mjs';
+import { verifyResearchDecisionValue, evaluateResearchDecisionValue, selectActiveResearchExperiment, verifyActiveResearchSelection, updateActiveResearchPosterior, verifyActiveResearchPosterior } from '../src/reality/active-experiment-selection.mjs';
 
 const prior = [
   { hypothesisId: 'hypothesis_a', probability: 0.5 },
@@ -64,6 +64,63 @@ test('conditional posterior feeds the next selection and retains evidence identi
   assert.throws(()=>updateActiveResearchPosterior({selection,outcomeId:'outcome_a',evidenceDigest:'fake'}),/BINDING_INVALID/);
 });
 test('impossible observed outcome requires model revision instead of invented probabilities',()=>{
-  const selection=selectActiveResearchExperiment({prior:[{hypothesisId:'hypothesis_a',probability:1},{hypothesisId:'hypothesis_b',probability:0}],experiments:[perfect]});
-  assert.throws(()=>updateActiveResearchPosterior({selection,outcomeId:'outcome_b',evidenceDigest:'b'.repeat(64)}),/MODEL_CONTRADICTION/);
+  const experiment = { ...perfect, outcomes: [...perfect.outcomes, { id: 'impossible_outcome', likelihoods: prior.map(item => ({ hypothesisId: item.hypothesisId, probability: 0 })) }] };
+  const selection = selectActiveResearchExperiment({ prior, experiments: [experiment] });
+  assert.equal(selection.status, 'selected');
+  assert.throws(() => updateActiveResearchPosterior({ selection, outcomeId: 'impossible_outcome', evidenceDigest: 'b'.repeat(64) }), /MODEL_CONTRADICTION/);
+  const certain = selectActiveResearchExperiment({ prior: [{ hypothesisId: 'hypothesis_a', probability: 1 }, { hypothesisId: 'hypothesis_b', probability: 0 }], experiments: [perfect] });
+  assert.equal(certain.status, 'no_information_gain');
+});
+
+
+test('does not select affordable experiments that cannot reduce uncertainty', () => {
+  const uninformative = { ...weak, outcomes: weak.outcomes.map(outcome => ({ ...outcome, likelihoods: outcome.likelihoods.map(item => ({ ...item, probability: 0.5 })) })) };
+  const selection = selectActiveResearchExperiment({ prior, experiments: [uninformative, perfect], maxCostUnits: 0 });
+  assert.equal(selection.status, 'no_information_gain');
+  assert.equal(selection.selectedExperimentId, null);
+  assert.equal(verifyActiveResearchSelection(selection), true);
+});
+
+
+test('posterior replay detects changed evidence, outcome and probability', () => {
+  const selection = selectActiveResearchExperiment({ prior, experiments: [weak] });
+  const receipt = updateActiveResearchPosterior({ selection, outcomeId: 'outcome_a', evidenceDigest: 'a'.repeat(64) });
+  assert.equal(verifyActiveResearchPosterior(receipt, selection), true);
+  assert.equal(verifyActiveResearchPosterior({ ...receipt, evidenceDigest: 'b'.repeat(64) }, selection), false);
+  assert.equal(verifyActiveResearchPosterior({ ...receipt, outcomeId: 'outcome_b' }, selection), false);
+  assert.equal(verifyActiveResearchPosterior({ ...receipt, posterior: prior }, selection), false);
+  assert.equal(verifyActiveResearchPosterior(receipt, selectActiveResearchExperiment({ prior, experiments: [perfect] })), false);
+});
+
+test('decision value distinguishes information from actionable improvement', () => {
+  const actions = [
+    { id: 'action_a', utilities: { hypothesis_a: 1, hypothesis_b: 0 } },
+    { id: 'action_b', utilities: { hypothesis_a: 0, hypothesis_b: 1 } }
+  ];
+  const selection = selectActiveResearchExperiment({ prior, experiments: [weak, perfect] });
+  const result = evaluateResearchDecisionValue({ selection, actions });
+  assert.equal(result.selectedExperimentId, 'perfect_test');
+  assert.equal(result.ranked[0].decisionGain, 0.5);
+  assert.equal(result.changesAuthorized, false);
+  const dominant = [{ id: 'action_a', utilities: { hypothesis_a: 2, hypothesis_b: 2 } }, actions[1]];
+  assert.equal(evaluateResearchDecisionValue({ selection, actions: dominant }).selectedExperimentId, null);
+  const bounded = selectActiveResearchExperiment({ prior, experiments: [weak, perfect], maxCostUnits: 0 });
+  assert.equal(evaluateResearchDecisionValue({ selection: bounded, actions }).selectedExperimentId, 'weak_test');
+  assert.throws(() => evaluateResearchDecisionValue({ selection, actions: [actions[0], actions[0]] }), /DECISION_INVALID/);
+  assert.throws(() => evaluateResearchDecisionValue({ selection: { ...selection, maxCostUnits: 0 }, actions }), /DECISION_INVALID/);
+});
+
+test('decision receipt survives serialization and rejects altered evidence or utility', () => {
+  const selection = selectActiveResearchExperiment({ prior, experiments: [weak, perfect] });
+  const actions = [
+    { id: 'action_a', utilities: { hypothesis_a: 1, hypothesis_b: 0 } },
+    { id: 'action_b', utilities: { hypothesis_a: 0, hypothesis_b: 1 } }
+  ];
+  const receipt = evaluateResearchDecisionValue({ selection, actions });
+  actions[0].utilities.hypothesis_a = 99;
+  assert.equal(receipt.actions[0].utilities.hypothesis_a, 1);
+  assert.equal(verifyResearchDecisionValue(JSON.parse(JSON.stringify(receipt)), selection), true);
+  assert.equal(verifyResearchDecisionValue({ ...receipt, changesAuthorized: true }, selection), false);
+  assert.equal(verifyResearchDecisionValue({ ...receipt, actions }, selection), false);
+  assert.equal(verifyResearchDecisionValue(receipt, selectActiveResearchExperiment({ prior, experiments: [weak] })), false);
 });

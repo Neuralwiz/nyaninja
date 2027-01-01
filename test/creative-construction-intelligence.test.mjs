@@ -228,7 +228,7 @@ test('construction method prefers targeted repair and never selects a recipe', (
 
 test('visual repair stays targeted and preserves unaffected objects', () => {
   const observation = {
-    sceneDigest: 'a'.repeat(64),
+    sceneDigest: 'a'.repeat(64), workspaceRevision: 1,
     objects: [
       { name: 'Core', type: 'MESH', materials: ['Hide'], scale: [1, 1, 1] },
       { name: 'Plate', type: 'MESH', materials: ['Crystal'], scale: [1, 1, 1] }
@@ -236,13 +236,14 @@ test('visual repair stays targeted and preserves unaffected objects', () => {
   };
   const grounded = groundVisualDefects({
     defects: [{ kind: 'weak_silhouette', object: 'Core', view: 'front' }],
-    observation
+    observation, workspaceRevision: 1
   });
   assert.equal(grounded.defects[0].object, 'Core');
   assert.deepEqual(grounded.defects[0].preservedObjects, ['Plate']);
   const repair = proposeTargetedRepairs({ grounded, observation });
   assert.equal(repair.regenerateEntireAsset, false);
-  assert.equal(repair.operations.some(item => item.op === 'transform' && item.args.name === 'Core'), true);
+  assert.equal(repair.operations.length, 0);
+  assert.ok(repair.investigations.some(item => item.kind === 'weak_silhouette' && item.object === 'Core' && item.preserveUnaffected === true));
 });
 
 test('animation quality is not inferred from clip existence', () => {
@@ -386,4 +387,32 @@ test('method language must not erase a later physical non-penetration constraint
   assert.equal(separately.constraints.some(isNonPenetration), true);
   assert.equal(sameSentence.parts.some(part => part.name === 'base'), true);
   assert.equal(sameSentence.parts.some(part => part.name === 'bracket'), true);
+});
+
+
+test('competing measured connections preserve a joint investigation instead of conflicting absolute moves', () => {
+  const mesh = (name, x, hash) => ({ name, type: 'MESH', meshIdentity: hash.repeat(64),
+    location: [x, 0, 0], worldBounds: { min: [x, 0, 0], max: [x+1, 1, 1] } });
+  const observation = { sceneDigest: 'a'.repeat(64), workspaceRevision: 3,
+    objects: [mesh('Child', 0, 'b'), mesh('Left', -4, 'c'), mesh('Right', 4, 'd')] };
+  const defects = ['Left', 'Right'].map(parent => ({ kind: 'unnatural_connection', object: 'Child', parent }));
+  const ground = defects => groundVisualDefects({ defects, observation, workspaceRevision: 3 });
+  const single = proposeTargetedRepairs({ grounded: ground(defects.slice(0, 1)), observation });
+  assert.equal(single.operations.length, 1);
+  const joint = proposeTargetedRepairs({ grounded: ground(defects), observation });
+  assert.equal(joint.operations.length, 0);
+  assert.equal(joint.investigations.length, 2);
+  for (const item of joint.investigations) {
+    assert.deepEqual(item.jointConstraintParents, ['Left', 'Right']);
+    assert.equal(item.translationRegion.status, 'infeasible_translation');
+    assert.equal(item.translationRegion.contactVerified, false);
+  }
+  observation.objects = [mesh('Child', 0, 'b'), mesh('Left', 2, 'c'), mesh('Right', 3, 'd')];
+  const feasible = proposeTargetedRepairs({ grounded: ground(defects), observation });
+  assert.equal(feasible.operations.length, 0);
+  for (const item of feasible.investigations) {
+    assert.equal(item.translationRegion.status, 'candidate_region');
+    assert.deepEqual(item.translationRegion.candidateDelta, [2, 0, 0]);
+    assert.equal(item.translationRegion.contactVerified, false);
+  }
 });

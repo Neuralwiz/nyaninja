@@ -8,7 +8,7 @@ Deliver a verified improvement through one short-lived work branch and one pull 
 
 - `main` is the stable production branch. Create a short-lived work branch from current `main` and open one pull request against `main`.
 - `development` is retained and is no longer a mandatory intermediate. Do not open a second promotion pull request from `development` to `main` for new work.
-- Reuse an existing active branch or PR. Do not open a competing implementation of the same capability. The full contract is in [Branch governance](branch-governance.md).
+- Use the single active maintainer integration lane defined in [Branch governance](branch-governance.md). Queue unrelated work; do not create another PR merely because a different capability is involved.
 - Never force-push `main` or `development`, rewrite published history, or push while a production migration is only partially applied.
 - Keep commits narrow enough to revert independently. Prefer one behavior change plus its tests and documentation over a broad mixed commit.
 - After every code commit, inspect the exact SHA, CI run, changed-path-triggered checks and Cloudflare deployment status. Do not infer success from a previous SHA.
@@ -24,6 +24,18 @@ Report verified product change, not pull-request count:
 - cost per verified improvement.
 
 Missing timing, cost or verification evidence stays `not_run`.
+
+## Capability maturity and integration debt
+
+Treat implemented but unused or unverified capabilities as integration debt. Report the highest evidenced maturity for each material capability:
+
+1. Implemented: source and contract exist.
+2. Integrated: a real consumer uses the contract.
+3. Executed: exercised in the intended environment.
+4. Verified: independent evidence confirms the intended behavior.
+5. Empirically valuable: a reproducible comparison demonstrates material benefit.
+
+Do not infer a higher level from a lower one. Missing evidence remains not_run. Prefer closing an existing integration or verification gap over adding another subsystem. Record current maturity and blockers in the active integration PR, not in duplicated status documents. This is a development discipline, not a new runtime or release gate.
 
 ## Three verification levels
 

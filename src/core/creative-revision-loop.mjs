@@ -4,7 +4,9 @@
  * is unjustified, or the authorized budget is exhausted.
  */
 import { createHash } from 'node:crypto';
+import { repairDefectIdentity } from './creative-visual-repair.mjs';
 import { canonicalJson } from './journal.mjs';
+import { creativeRenderCoverage } from './creative-visual-critic.mjs';
 // Measurement-only optimization helpers; final visual acceptance remains independent.
 export { evaluateGeometryTradeoffs, estimateGeometrySensitivity } from './geometry-tradeoff-evaluation.mjs';
 
@@ -17,6 +19,7 @@ export function formulateCreativeRepairHypothesis({ defect = null, repair = null
   }
   const trial = defect.plantTrial;
   if (defect.kind === 'foot_sliding' && trial?.status === 'measured' && trial.applied === false &&
+      repairDefectIdentity(defect) !== null && trial.workspaceRevision === defect.workspaceRevision &&
       trial.sceneDigest === defect.sceneDigest && trial.bone === defect.bone && trial.armature === defect.object) {
     return Object.freeze({
       schema: 'nyaninja/creative-repair-hypothesis/v1',
@@ -28,14 +31,29 @@ export function formulateCreativeRepairHypothesis({ defect = null, repair = null
         'Unexpected motion of other joints', 'Unchanged or larger drift']
     });
   }
-  const operation = Array.isArray(repair?.operations) ? repair.operations[0] : null;
+  const identity = repairDefectIdentity(defect);
+  const bindings = identity && Array.isArray(repair?.operationBindings)
+    ? repair.operationBindings.filter(binding => binding?.defectIdentity === identity &&
+        isRecord(binding.operation) && Array.isArray(repair.operations) &&
+        repair.operations.some(op => isRecord(op) && digest(op) === digest(binding.operation)))
+    : [];
+  const operation = bindings.length === 1 ? bindings[0].operation : null;
+  const investigation = Array.isArray(repair?.investigations) ? repair.investigations.find(item =>
+    item.kind === defect.kind && item.object === (defect.object ?? null) &&
+    item.parent === (defect.parent ?? null) && item.bone === (defect.bone ?? null) &&
+    item.view === (defect.view ?? null) && item.sceneDigest === defect.sceneDigest &&
+    item.workspaceRevision === defect.workspaceRevision) ?? null : null;
   return Object.freeze({
     schema: 'nyaninja/creative-repair-hypothesis/v1',
-    id: digest({ kind: defect.kind, object: defect.object ?? null, view: defect.view ?? null }).slice(0, 16),
+    id: digest({ kind: defect.kind, object: defect.object ?? null, parent: defect.parent ?? null,
+      bone: defect.bone ?? null, view: defect.view ?? null, sceneDigest: defect.sceneDigest ?? null,
+      workspaceRevision: defect.workspaceRevision ?? null, intervention: operation }).slice(0, 16),
     defect: defect.kind,
     object: defect.object ?? null,
-    hypothesis: 'A targeted ' + (operation?.op ?? 'inspect') + ' on ' + (defect.object ?? 'the bound object') +
-      ' should reduce ' + defect.kind + ' without regenerating unaffected work.',
+    hypothesis: operation ? 'A targeted ' + operation.op + ' on ' + (defect.object ?? 'the bound object') +
+      ' should reduce ' + defect.kind + ' without regenerating unaffected work.' : null,
+    investigation,
+    next: operation ? 'test_intervention' : investigation ? 'formulate_and_test_intervention' : 'obtain_grounded_evidence',
     intervention: operation,
     preserveUnaffected: true,
     falsifiers: Object.freeze([
@@ -43,7 +61,7 @@ export function formulateCreativeRepairHypothesis({ defect = null, repair = null
       'Unaffected objects change',
       'Scene digest is unbound'
     ]),
-    status: 'open'
+    status: operation ? 'open' : 'not_run'
   });
 }
 
@@ -54,10 +72,9 @@ function boundVerdict(observation, critic) {
       !validHash(observation.sceneDigest) || observation.sceneDigest !== critic.sceneDigest ||
       !Array.isArray(observation.views) || !observation.views.length ||
       !observation.views.every(view => view?.status === 'measured' && typeof view.view === 'string') ||
-      !Array.isArray(critic.renderSha256) || critic.renderSha256.length !== observation.views.length ||
-      (observation.workspaceRevision != null && observation.workspaceRevision !== critic.workspaceRevision)) return false;
-  const hashes = observation.views.map(view => view?.sha256);
-  return hashes.every(validHash) && JSON.stringify(hashes.sort()) === JSON.stringify([...critic.renderSha256].sort());
+      !Number.isSafeInteger(observation.workspaceRevision) || observation.workspaceRevision < 0 ||
+      observation.workspaceRevision !== critic.workspaceRevision) return false;
+  return creativeRenderCoverage(observation.views, critic.assessedRenders);
 }
 
 export function judgeCreativeRevision({
@@ -117,6 +134,21 @@ export function judgeCreativeRevision({
        geometryTradeoffs.baselineSceneDigest === before.sceneDigest &&
        geometryTradeoffs.selectedSceneDigest === after.sceneDigest &&
        geometryTradeoffs.selected != null);
+    // Reduced measured defects are not proof of aesthetic improvement, but
+    // neither are two failed absolute verdicts proof of a failed intervention.
+    if (geometryBound && measuredImproved &&
+        independentBefore.visualQuality === 'failed' && independentAfter.visualQuality === 'failed') {
+      return Object.freeze({
+        schema: 'nyaninja/creative-revision-judgment/v1',
+        decision: 'measured_only',
+        reason: 'MEASURED_DEFECTS_REDUCED_VISUAL_ACCEPTANCE_PENDING',
+        accepted: false,
+        status: 'needs_human',
+        independentComparisonVerified: true,
+        visualQuality: 'failed',
+        measuredDefectsAreNotVisualQuality: true
+      });
+    }
     const improved = independentAfter.visualQuality === 'passed' && independentBefore.visualQuality === 'failed' &&
       afterDefects <= beforeDefects && geometryBound;
     return Object.freeze({
@@ -124,6 +156,7 @@ export function judgeCreativeRevision({
       decision: improved ? 'accept' : 'reject',
       reason: improved ? 'INDEPENDENT_ASSESSMENT_IMPROVED' : !geometryBound ? 'GEOMETRY_TRADEOFF_UNRESOLVED' : 'INDEPENDENT_ASSESSMENT_DID_NOT_IMPROVE',
       accepted: improved,
+      independentComparisonVerified: true,
       visualQuality: independentAfter?.visualQuality ?? 'not_run',
       measuredDefectsAreNotVisualQuality: true
     });
@@ -162,7 +195,10 @@ export function judgeCreativeRevision({
 export function projectRejectedCreativeRepair({ hypothesis = null, judgment = null } = {}) {
   // Only a definitive, independently evaluated rejection is negative knowledge.
   // Incomplete observation, budget stop and measured-only review are not failed techniques.
-  if (!isRecord(hypothesis) || !isRecord(judgment) || judgment.decision !== 'reject' || judgment.accepted !== false) {
+  if (!isRecord(hypothesis) || !isRecord(judgment) || judgment.decision !== 'reject' || judgment.accepted !== false ||
+      judgment.independentComparisonVerified !== true ||
+      judgment.reason !== 'INDEPENDENT_ASSESSMENT_DID_NOT_IMPROVE' ||
+      hypothesis.status !== 'open' || !isRecord(hypothesis.intervention)) {
     return Object.freeze({ status: 'not_run', reason: 'NO_REJECTED_REPAIR' });
   }
   return Object.freeze({

@@ -253,7 +253,7 @@ test('chat rejects a visually worse candidate and keeps the previous constructio
         { op: 'add_light', args: { name: 'Sun', kind: 'SUN', location: [4, -2, 5] } }
       ], { resetScene: true }),
       () => ({ name: 'application_visual_observe', args: { views: ['front', 'side'] } }),
-      observed => invoke(observed.repair.operations, {
+      observed => invoke([{ op: 'shade_smooth', args: { name: 'Shell' } }], {
         expectedSceneDigest: observed.sceneDigest,
         rollbackOnVisualRegression: true
       }),

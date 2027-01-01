@@ -50,11 +50,12 @@ test('a later scene mutation invalidates visual feedback without a revision coun
   const renders = [{ view: 'front', sha256: 'c'.repeat(64) }];
   const critic = assessCreativeVisualsIndependently({
     renders, assessedRenders: renders, sceneDigest: hash, assessmentSceneDigest: hash,
+    workspaceRevision: 1, assessmentWorkspaceRevision: 1,
     assessorId: 'independent-test', generatorId: 'operator',
     assessment: { visualQuality: 'passed', dimensions: Object.fromEntries(CREATIVE_CRITIC_DIMENSIONS.map(name => [name, 'passed'])) }
   });
   const visual = { kind: 'tool', name: 'application_visual_observe', status: 'ok',
-    output: { independentVisualAssessment: 'passed', observation, renders, critic } };
+    output: { workspaceRevision: 1, independentVisualAssessment: 'passed', observation, renders, critic } };
   const invoke = sceneDigest => ({ kind: 'tool', name: 'application_invoke', status: 'ok',
     output: { observation: { sceneDigest } } });
   assert.equal(creativeRealityFeedback([visual, invoke(hash)]).visualQuality, 'passed');

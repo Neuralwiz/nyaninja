@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  authorizeOAuthMcpCall,
+  filterOAuthMcpTools
+} from '../src/runner/mcp-oauth-policy.mjs';
+
+const projectId = 'a'.repeat(32);
+const auth = {
+  scope: ['mcp:read'],
+  props: { projectId }
+};
+
+const call = (overrides = {}) =>
+  authorizeOAuthMcpCall({
+    auth,
+    tool: 'nyaninja.workspace.read',
+    args: { projectId },
+    ...overrides
+  });
+
+test('OAuth permits bound project reads', () => {
+  assert.equal(call().authorized, true);
+});
+
+test('OAuth rejects cross-project access', () => {
+  assert.equal(call({
+    args: { projectId: 'b'.repeat(32) }
+  }).authorized, false);
+});
+
+test('OAuth rejects missing scope', () => {
+  assert.equal(call({
+    auth: { ...auth, scope: [] }
+  }).authorized, false);
+});
+
+test('OAuth rejects missing project identity', () => {
+  assert.equal(call({
+    auth: { ...auth, props: {} }
+  }).authorized, false);
+});
+
+test('Read authorization cannot execute or write', () => {
+  for (const tool of [
+    'nyaninja.chat',
+    'nyaninja.mission.continue',
+    'terminal_exec',
+    'nyaninja.friction.submit'
+  ]) {
+    assert.equal(call({ tool }).authorized, false);
+  }
+});
+
+test('Tool discovery exposes only authorized read tools', () => {
+  const tools = filterOAuthMcpTools([
+    { name: 'nyaninja.workspace.read' },
+    { name: 'nyaninja.chat' }
+  ]);
+
+  assert.deepEqual(tools, [
+    { name: 'nyaninja.workspace.read' }
+  ]);
+});

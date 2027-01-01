@@ -315,10 +315,12 @@ function rankMissionToolsBaseline(tools, {
   const coversRequirement = tool => (tool.capabilities ?? []).some(capability => required.has(capability));
   const mutating = tool => (tool.effects ?? []).some(effect => /write|delete|mutate|publish/.test(String(effect))) ||
     (tool.capabilities ?? []).some(capability => /\.write$|writeback|delete/.test(String(capability)));
-  const evidenceHints = new Set([
+  const availableToolNames = new Set(tools.map(tool => tool.name));
+  // Spend the hint budget on distinct tools in the authorized catalog.
+  const evidenceHints = new Set([...new Set([
     ...(Array.isArray(evidenceToolHints) ? evidenceToolHints : []),
     ...(Array.isArray(skillToolHints) ? skillToolHints : [])
-  ].filter(name => typeof name === 'string').slice(0, 24));
+  ].filter(name => typeof name === 'string' && availableToolNames.has(name)))].slice(0, 24));
   const strategyEnvironment = strategyEnvironmentFromReceipts([
     ...(Array.isArray(priorReceipts) ? priorReceipts : []),
     ...recent

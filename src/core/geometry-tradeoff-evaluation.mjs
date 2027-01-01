@@ -27,6 +27,8 @@ function validObservation(row, names) {
 function validObjective(row) {
   return record(row) && typeof row.key === 'string' && /^[a-zA-Z][a-zA-Z0-9._-]{0,79}$/.test(row.key) &&
     ['minimize', 'maximize'].includes(row.direction) &&
+    (row.constraintOnly === undefined || typeof row.constraintOnly === 'boolean') &&
+    (row.constraintOnly !== true || Number.isFinite(row.lowerBound) || Number.isFinite(row.upperBound)) &&
     (row.lowerBound === undefined || Number.isFinite(row.lowerBound)) &&
     (row.upperBound === undefined || Number.isFinite(row.upperBound)) &&
     (row.lowerBound === undefined || row.upperBound === undefined || row.lowerBound <= row.upperBound) &&
@@ -37,14 +39,16 @@ function validObjective(row) {
  * Evaluate observed candidates against the same objectives and a bound baseline.
  * `maxRegression` is an optional absolute bound versus baseline in metric units.
  * No regression allowance is silently inferred. Pareto trade-offs are review-only;
- * only a feasible candidate that does not regress any metric may be recommended.
+ * only a feasible candidate that does not regress any quality objective may be recommended.
+ * Explicit constraintOnly metrics retain hard bounds and regression limits but do not rank quality.
  */
 export function evaluateGeometryTradeoffs({ baseline, candidates = [], objectives = [] } = {}) {
   if (!Array.isArray(objectives) || !objectives.length || objectives.length > 32 ||
-      !objectives.every(validObjective) || new Set(objectives.map(row => row.key)).size !== objectives.length) {
+      !objectives.every(validObjective) || !objectives.some(row => row.constraintOnly !== true) || new Set(objectives.map(row => row.key)).size !== objectives.length) {
     return reject('OBJECTIVE_CONTRACT_INVALID');
   }
   const names = objectives.map(row => row.key);
+  const qualityObjectives = objectives.filter(row => row.constraintOnly !== true);
   if (!validObservation(baseline, names)) return reject('BASELINE_MEASUREMENT_UNBOUND');
   if (!Array.isArray(candidates) || candidates.length < 1 || candidates.length > 64 ||
       !candidates.every(row => validObservation(row, names) && row.id !== baseline.id && row.environmentDigest === baseline.environmentDigest) ||
@@ -65,8 +69,8 @@ export function evaluateGeometryTradeoffs({ baseline, candidates = [], objective
       if (objective.lowerBound !== undefined && value < objective.lowerBound - tolerance) failures.push(objective.key + ':lower_bound');
       if (objective.upperBound !== undefined && value > objective.upperBound + tolerance) failures.push(objective.key + ':upper_bound');
       const change = delta(candidate, objective);
-      if (change < -tolerance) regressions.push(Object.freeze({ key: objective.key, amount: -change }));
-      if (change > tolerance) improves = true;
+      if (objective.constraintOnly !== true && change < -tolerance) regressions.push(Object.freeze({ key: objective.key, amount: -change }));
+      if (objective.constraintOnly !== true && change > tolerance) improves = true;
       if (objective.maxRegression !== undefined && change < -objective.maxRegression - tolerance) {
         failures.push(objective.key + ':regression_limit');
       }
@@ -81,7 +85,7 @@ export function evaluateGeometryTradeoffs({ baseline, candidates = [], objective
   const comparable = evaluated.filter(row => row.feasible);
   const dominates = (left, right) => {
     let better = false;
-    for (const objective of objectives) {
+    for (const objective of qualityObjectives) {
       const l = left.improvements[objective.key], r = right.improvements[objective.key];
       if (l < r - tolerance) return false;
       if (l > r + tolerance) better = true;
@@ -90,7 +94,7 @@ export function evaluateGeometryTradeoffs({ baseline, candidates = [], objective
   };
   const baselinePoint = { id: baseline.id, improvements: Object.fromEntries(names.map(name => [name, 0])) };
   const frontier = comparable.filter(row =>
-    objectives.some(obj => Math.abs(row.improvements[obj.key]) > tolerance) &&
+    qualityObjectives.some(obj => Math.abs(row.improvements[obj.key]) > tolerance) &&
     !dominates(baselinePoint, row) &&
     !comparable.some(other => other.id !== row.id && dominates(other, row)));
   // A candidate with any regression is not automatic improvement even if Pareto-optimal.

@@ -7201,6 +7201,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       // The Operator loop ranks tools from top-level feedback.toolHints.
       // Nested construction hints stay observational unless they are lifted here.
       const toolHints = [...new Set([
+        ...(Array.isArray(creative?.toolHints) ? creative.toolHints.filter(name => registry.get(name)) : []),
         ...(construction?.evidenceBoundNext?.tool ? [construction.evidenceBoundNext.tool] : []),
         ...(Array.isArray(construction?.toolHints) ? construction.toolHints : []),
         ...(Array.isArray(rest.toolHints) ? rest.toolHints : [])

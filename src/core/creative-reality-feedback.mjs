@@ -31,15 +31,19 @@ export function creativeRealityFeedback(rows = [], revision = null) {
         schema: 'nyaninja/creative-reality-feedback/v1',
         revision,
         next: 'reobserve_changed_asset',
+        toolHints: Object.freeze(['application_visual_observe']),
         visualQuality: 'not_run',
         reason: 'STALE_WORKSPACE_REVISION'
       });
     }
     const scene = output.applicationState?.sceneDigest ?? output.observation?.sceneDigest;
-    if (row.status !== 'ok' || (laterScene !== undefined && (!laterScene || laterScene !== scene))) {
+    if (row.status !== 'ok' || !Number.isSafeInteger(boundRevision) || boundRevision < 0 ||
+        !/^[a-f0-9]{64}$/.test(scene ?? '') ||
+        (laterScene !== undefined && (!laterScene || laterScene !== scene))) {
       return Object.freeze({
         schema: 'nyaninja/creative-reality-feedback/v1', revision,
-        next: 'reobserve_changed_asset', visualQuality: 'not_run',
+        next: 'reobserve_changed_asset',
+        toolHints: Object.freeze(['application_visual_observe']), visualQuality: 'not_run',
         reason: 'SCENE_CHANGED_OR_UNBOUND'
       });
     }
@@ -60,8 +64,15 @@ export function creativeRealityFeedback(rows = [], revision = null) {
       creativeRenderCoverage(output.renders, critic.assessedRenders)
       ? output.independentVisualAssessment : 'not_run';
     const defects = Array.isArray(output.visual?.defects) ? output.visual.defects : [];
+    const investigations = (Array.isArray(output.repair?.investigations) ? output.repair.investigations : [])
+      .filter(item => item?.sceneDigest === scene && item.workspaceRevision === boundRevision &&
+        item.next === 'formulate_and_test_intervention').slice(0, 8);
+    const impossibleTranslations = investigations.filter(item =>
+      item.translationRegion?.status === 'infeasible_translation' &&
+      item.translationRegion.contactVerified === false);
     return Object.freeze({
       schema: 'nyaninja/creative-reality-feedback/v1',
+      investigations,
       revision: Number.isSafeInteger(boundRevision) ? boundRevision : revision,
       sceneDigest: output.applicationState?.sceneDigest ?? output.observation?.sceneDigest ?? null,
       measuredDefects: defects.length,
@@ -72,6 +83,7 @@ export function creativeRealityFeedback(rows = [], revision = null) {
       next: windows.length ? 'review_support_intent' : trial?.status === 'measured'
         ? (trial.reviewable === true ? 'review_plant_boundaries_and_other_joints' : 'reject_plant_trial')
         : trial?.reason === 'CONTACT_LOST' ? 'inspect_missing_contact_frames'
+        : investigations.length ? 'formulate_and_test_intervention'
         : independent === 'not_run'
         ? (output.modelImagesSupplied > 0 || Array.isArray(output.modelImages) && output.modelImages.length
           ? 'inspect_attached_renders_then_obtain_independent_assessment'
@@ -81,6 +93,8 @@ export function creativeRealityFeedback(rows = [], revision = null) {
         ? 'Check whether the endpoint should remain stationary on the support. Do not lock an intended slide. Use a short plantWindow only for a confirmed plant.'
         : trial?.status === 'measured'
         ? 'The temporary action was discarded. Check boundary continuity and unaffected joints before proposing a revision. The source clip is unchanged.'
+        : impossibleTranslations.length ? 'For the bound investigations with infeasible_translation, exclude translation-only interventions under the current fixed-parent bounds. Consider shape, topology or attachment changes within owner requirements. Test in isolation and independently verify; bounds are not mesh contact proof.'
+        : investigations.length ? 'Formulate competing interventions from the bound investigations. Test them in isolation, preserve unaffected work and independently verify the result before learning.'
         : 'Pixel measurements and successful export are not professional visual quality. Revise the existing asset; do not replace it unless the owner asked for a new identity.'
     });
   }

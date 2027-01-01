@@ -107,7 +107,7 @@ export function selectActiveResearchExperiment({ prior, experiments, maxCostUnit
     .sort((a, b) => (a.admission === 'eligible' ? 0 : 1) - (b.admission === 'eligible' ? 0 : 1) ||
       b.utility - a.utility || b.informationGainBits - a.informationGainBits ||
       a.costUnits - b.costUnits || a.id.localeCompare(b.id));
-  const selected = scored.find(item => item.admission === 'eligible') ?? null;
+  const selected = scored.find(item => item.admission === 'eligible' && item.informationGainBits > 1e-9) ?? null;
   const body = {
     schema: ACTIVE_RESEARCH_SELECTION_SCHEMA,
     method: 'expected_information_gain_bits_cost_adjusted',
@@ -116,7 +116,7 @@ export function selectActiveResearchExperiment({ prior, experiments, maxCostUnit
     maxCostUnits,
     ranked: scored,
     selectedExperimentId: selected?.id ?? null,
-    status: selected ? 'selected' : 'blocked_budget',
+    status: selected ? 'selected' : scored.some(item => item.admission === 'eligible') ? 'no_information_gain' : 'blocked_budget',
     caveat: 'Information gain is conditional on the supplied prior and likelihood model. This receipt does not validate those assumptions, execute an experiment or establish scientific truth.'
   };
   return Object.freeze({ ...body, selectionSha256: digest(body) });
@@ -216,4 +216,91 @@ export function updateActiveResearchPosterior({ selection, outcomeId, evidenceDi
     selectionSha256: selection.selectionSha256, experimentId: experiment.id, outcomeId, evidenceDigest,
     posterior, predictiveProbability: probability, evidenceAuthentication: 'caller_required' };
   return Object.freeze({ ...body, receiptSha256: digest(body) });
+}
+
+/** Replay conditional inference; this checks arithmetic and binding, not evidence authenticity. */
+export function verifyActiveResearchPosterior(receipt, selection) {
+  try {
+    if (!object(receipt) || receipt.schema !== 'nyaninja/research/conditional-posterior/v1' ||
+        receipt.selectionSha256 !== selection?.selectionSha256 ||
+        !/^[a-f0-9]{64}$/.test(receipt.receiptSha256 ?? '')) return false;
+    const { receiptSha256, ...body } = receipt;
+    if (digest(body) !== receiptSha256) return false;
+    const replay = updateActiveResearchPosterior({ selection, outcomeId: receipt.outcomeId, evidenceDigest: receipt.evidenceDigest });
+    return replay.receiptSha256 === receiptSha256;
+  } catch { return false; }
+}
+
+/** Decision value conditional on declared utilities; never grants execution authority.
+ * Uses joint probabilities directly to avoid division by rare outcome probabilities.
+ */
+export function evaluateResearchDecisionValue({ selection, actions } = {}) {
+  if (!verifyActiveResearchSelection(selection) || !Array.isArray(actions) ||
+      actions.length < 2 || actions.length > 32) fail('ACTIVE_RESEARCH_DECISION_INVALID');
+  const ids = new Set();
+  const hypotheses = selection.prior.map(row => row.hypothesisId);
+  for (const action of actions) {
+    if (!object(action) || !validId(action.id) || ids.has(action.id) ||
+        !object(action.utilities) || Object.keys(action.utilities).length !== hypotheses.length ||
+        !hypotheses.every(id => Object.hasOwn(action.utilities, id) &&
+          finite(action.utilities[id]) && Math.abs(action.utilities[id]) <= 1e9))
+      fail('ACTIVE_RESEARCH_DECISION_INVALID');
+    ids.add(action.id);
+  }
+  const baseline = Math.max(...actions.map(action => selection.prior.reduce(
+    (sum, h) => sum + h.probability * action.utilities[h.hypothesisId], 0)));
+  const ranked = selection.experimentModels.map(experiment => {
+    const informed = experiment.outcomes.reduce((sum, outcome) => {
+      const likelihoods = new Map(outcome.likelihoods.map(row => [row.hypothesisId, row.probability]));
+      return sum + Math.max(...actions.map(action => selection.prior.reduce(
+        (value, h) => value + h.probability * likelihoods.get(h.hypothesisId) *
+          action.utilities[h.hypothesisId], 0)));
+    }, 0);
+    const decisionGain = Math.max(0, informed - baseline);
+    return { id: experiment.id, costUnits: experiment.costUnits, decisionGain,
+      utility: decisionGain / (1 + experiment.costUnits),
+      admission: experiment.costUnits <= selection.maxCostUnits ? 'eligible' : 'blocked_budget' };
+  }).sort((a,b) => (a.admission === 'eligible' ? 0 : 1) - (b.admission === 'eligible' ? 0 : 1) ||
+    b.utility - a.utility || a.costUnits - b.costUnits || a.id.localeCompare(b.id));
+  const selected = ranked.find(row => row.admission === 'eligible' && row.decisionGain > 1e-9);
+  const body = { schema: 'nyaninja/research/decision-value/v1',
+    selectionSha256: selection.selectionSha256,
+    actions: Object.freeze(actions.map(action => Object.freeze({ id: action.id,
+      utilities: Object.freeze(Object.fromEntries(hypotheses.map(id => [id, action.utilities[id]]))) }))),
+    baseline, ranked: Object.freeze(ranked.map(row => Object.freeze(row))),
+    selectedExperimentId: selected?.id ?? null, changesAuthorized: false };
+  return Object.freeze({ ...body, receiptSha256: digest(body) });
+}
+
+/** Replay advisory decision value against the exact original selection. */
+export function verifyResearchDecisionValue(receipt, selection) {
+  try {
+    if (!object(receipt) || receipt.schema !== 'nyaninja/research/decision-value/v1' ||
+        receipt.selectionSha256 !== selection?.selectionSha256 ||
+        !/^[a-f0-9]{64}$/.test(receipt.receiptSha256 ?? '')) return false;
+    const { receiptSha256, ...body } = receipt;
+    if (digest(body) !== receiptSha256) return false;
+    return evaluateResearchDecisionValue({ selection, actions: receipt.actions }).receiptSha256 === receiptSha256;
+  } catch { return false; }
+}
+
+/** Advisory decision ranking restricted to an already verified research plan. */
+export function evaluatePlanBoundResearchDecisionValue({ plan, receipt, actions } = {}) {
+  if (!verifyPlanBoundActiveResearchSelection(receipt, plan))
+    fail('ACTIVE_RESEARCH_DECISION_PLAN_INVALID');
+  const decision = evaluateResearchDecisionValue({ selection: receipt.selection, actions });
+  const body = { schema: 'nyaninja/research/plan-bound-decision-value/v1',
+    researchPlanSha256: plan.receiptSha256, selectionReceiptSha256: receipt.receiptSha256,
+    decision, changesAuthorized: false };
+  return Object.freeze({ ...body, receiptSha256: digest(body) });
+}
+
+export function verifyPlanBoundResearchDecisionValue(result, plan, receipt) {
+  try {
+    if (!object(result) || result.schema !== 'nyaninja/research/plan-bound-decision-value/v1' ||
+        !/^[a-f0-9]{64}$/.test(result.receiptSha256 ?? '')) return false;
+    const { receiptSha256, ...body } = result;
+    return digest(body) === receiptSha256 &&
+      evaluatePlanBoundResearchDecisionValue({ plan, receipt, actions: result.decision?.actions }).receiptSha256 === receiptSha256;
+  } catch { return false; }
 }
