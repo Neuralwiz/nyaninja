@@ -950,7 +950,7 @@ export function createApplicationBridgeTools({
             properties: {
               candidates: { type: 'array', minItems: 2, maxItems: 4, items: { type: 'object', properties: {
                 id: { type: 'string', pattern: '^[a-z0-9_-]{1,24}$' },
-                parameters: { type: 'object', minProperties: 1, maxProperties: 8, additionalProperties: { type: 'number' } }
+                parameters: { type: 'object', minProperties: 1, maxProperties: 8, additionalProperties: { anyOf: [{ type: 'number' }, { type: 'boolean' }, { type: 'string', minLength: 1, maxLength: 120 }] } }
               }, required: ['id', 'parameters'], additionalProperties: false } },
               objective: { type: 'object', properties: { metric: { type: 'string', maxLength: 160 }, direction: { type: 'string', enum: ['minimize', 'maximize'] } }, required: ['metric', 'direction'], additionalProperties: false },
               invariants: { type: 'array', maxItems: 8, items: { type: 'object', properties: { metric: { type: 'string', maxLength: 160 }, op: { type: 'string', enum: ['lte', 'gte', 'eq'] }, value: { type: 'number' } }, required: ['metric', 'op', 'value'], additionalProperties: false } },
@@ -1217,6 +1217,7 @@ export function createApplicationBridgeTools({
               continue;
             }
             const bound = bindCandidateOperations(template, candidate.parameters);
+            validateBlenderOperations(bound);
             const trialCandidatePath = 'assets/application/candidates/experiment-' + index + '.blend';
             for (const item of validated) {
               if (item.op !== 'run_isolated_script' || item.args.methodIdentity == null) continue;
