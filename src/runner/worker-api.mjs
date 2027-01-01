@@ -451,7 +451,7 @@ async function handleDelegatedMcp(request, env) {
     if (name === 'nyaninja.terminal.execute') {
       if (typeof args.projectId !== 'string' || !/^[a-f0-9]{32}$/.test(args.projectId) ||
           typeof args.command !== 'string' || !args.command.trim() || args.command.length > 8000 ||
-          (args.cwd !== undefined && (typeof args.cwd !== 'string' || !args.cwd.startsWith('/workspace'))) ||
+          (args.cwd !== undefined && (typeof args.cwd !== 'string' || !/^\/workspace(?:\/[A-Za-z0-9._-]{1,120}){0,8}$/.test(args.cwd) || args.cwd.split('/').some(segment => segment === '.' || segment === '..'))) ||
           (args.timeoutSeconds !== undefined && (!Number.isInteger(args.timeoutSeconds) || args.timeoutSeconds < 1 || args.timeoutSeconds > 120)) ||
           Object.keys(args).some(key => !['projectId', 'command', 'cwd', 'timeoutSeconds'].includes(key))) {
         return rpc(null, { code: -32602, message: 'INVALID_ARGUMENTS' });
