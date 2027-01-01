@@ -317,3 +317,94 @@ test('MCP rejects mixed workspace file revisions', async () => {
   const payload = JSON.parse(result.result.content[0].text);
   assert.equal(payload.error, 'PROJECT_WORKSPACE_FILE_CHANGED');
 });
+
+async function callMcpContinuation(env, args, headers = {}) {
+  const result = await parsed(await handleRepairControlRequest(
+    new Request('https://repair.example/mcp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...headers
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'nyaninja.mission.continue',
+          arguments: args
+        }
+      })
+    }), env));
+  return result.body;
+}
+
+test('MCP continuation requires authentication', async () => {
+  const { env } = runtimeEnv();
+  const result = await callMcpContinuation(env, {
+    projectId, missionId: 'grant-mission'
+  });
+  assert.equal(result.error?.message, 'PROJECT_ACCESS_KEY_REQUIRED');
+});
+
+test('MCP continuation denies delegated grants', async () => {
+  const { env, store } = runtimeEnv();
+  const grant = store.mint({
+    projectId,
+    scopes: ['mission.read'],
+    budgetUsd: 0.2,
+    ttlMs: 60_000
+  });
+  const result = await callMcpContinuation(env, {
+    projectId, missionId: 'grant-mission'
+  }, {
+    'x-nyaninja-agent-grant': grant.token
+  });
+  assert.equal(
+    result.error?.message,
+    'MISSION_CONTINUATION_OWNER_REQUIRED'
+  );
+});
+
+test('MCP continuation rejects caller supplied authority', async () => {
+  const { env } = runtimeEnv();
+  const result = await callMcpContinuation(env, {
+    projectId,
+    missionId: 'grant-mission',
+    autonomyLevel: 99,
+    approved: true
+  }, {
+    'x-nyaninja-project-key': projectKey
+  });
+  assert.equal(result.error?.code, -32602);
+});
+
+test('MCP continuation rejects invalid mission paths', async () => {
+  const { env } = runtimeEnv();
+  const result = await callMcpContinuation(env, {
+    projectId, missionId: '../other'
+  }, {
+    'x-nyaninja-project-key': projectKey
+  });
+  assert.equal(result.error?.code, -32602);
+});
+
+test('MCP continuation cannot bypass durable owner authorization', async () => {
+  const { env } = runtimeEnv();
+  const stub = env.REPAIR_COORDINATOR.getByName();
+  stub.getMissionContinuationAuthorization = async () => null;
+  let executions = 0;
+  stub.claimMissionContinuation = async () => {
+    executions++;
+    throw new Error('UNAUTHORIZED_EXECUTION');
+  };
+  const result = await callMcpContinuation(env, {
+    projectId, missionId: 'grant-mission'
+  }, {
+    'x-nyaninja-project-key': projectKey
+  });
+  assert.equal(result.result?.isError, true);
+  const payload = JSON.parse(result.result.content[0].text);
+  assert.equal(payload.error, 'MISSION_CONTINUATION_NOT_AUTHORIZED');
+  assert.equal(executions, 0);
+});

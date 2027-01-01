@@ -343,6 +343,22 @@ async function handleDelegatedMcp(request, env) {
             additionalProperties: false
           }
         },
+        {
+          name: 'nyaninja.mission.continue',
+          description: 'Execute an existing owner-authorized committed Mission without chat inference. Does not create plans or grant permissions.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              projectId: { type: 'string', pattern: '^[a-f0-9]{32}$' },
+              missionId: {
+                type: 'string',
+                pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
+              }
+            },
+            required: ['projectId', 'missionId'],
+            additionalProperties: false
+          }
+        },
         { name: 'nyaninja.mirror', description: 'Read a signal-only evidence packet for a Mission. Never grants permission.', inputSchema: { type: 'object', required: ['projectId', 'missionId'] } },
         { name: 'nyaninja.friction.submit', description: 'Submit an untrusted friction observation bound to Mission journal receipts. Does not grant permission.', inputSchema: { type: 'object', required: ['projectId', 'missionId', 'kind', 'claim', 'citedReceipts'] } }
       ]
@@ -419,6 +435,36 @@ async function handleDelegatedMcp(request, env) {
       return rpc({
         isError: !read.ok,
         content: [{ type: 'text', text: await read.text() }]
+      });
+    }
+    if (name === 'nyaninja.mission.continue') {
+      if (!/^[a-f0-9]{32}$/.test(args.projectId ?? '') ||
+          typeof args.missionId !== 'string' ||
+          !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(args.missionId) ||
+          Object.keys(args).some(key =>
+            !['projectId', 'missionId'].includes(key))) {
+        return rpc(null, {
+          code: -32602, message: 'INVALID_ARGUMENTS'
+        });
+      }
+      if (request.headers.has('x-nyaninja-agent-grant')) {
+        return rpc(null, {
+          code: -32001, message: 'MISSION_CONTINUATION_OWNER_REQUIRED'
+        });
+      }
+      const target = new URL(
+        '/v1/projects/' + args.projectId +
+        '/missions/' + encodeURIComponent(args.missionId) +
+        '/continuation/run',
+        request.url
+      );
+      const continued = await handleRepairControlRequest(
+        new Request(target, { method: 'POST', headers }), env
+      );
+      const result = await continued.json();
+      return rpc({
+        isError: !continued.ok || result.status !== 'completed',
+        content: [{ type: 'text', text: JSON.stringify(result) }]
       });
     }
     if (name === 'nyaninja.mirror') {

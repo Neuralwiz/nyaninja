@@ -68,6 +68,18 @@ export function authorizeStewardTool({ tool, autonomyLevel = 0 } = {}) {
     ))) {
     return { allowed: false, approved: false, reason: 'STEWARD_CAPABILITY_FORBIDDEN' };
   }
+  // Permit the registered, bounded Laboratory inspection,
+  // not arbitrary process execution.
+  if (tool.name === 'mission_laboratory_inspect' &&
+      tool.version === '1.0.0' &&
+      tool.risk === 'read' &&
+      capabilities.length === 2 &&
+      capabilities.includes('process.execute') &&
+      capabilities.includes('workspace.read') &&
+      tool.approvalPolicy !== 'always') {
+    return { allowed: true, approved: true };
+  }
+
   if (tool.risk === 'read' && capabilities.every(capability => STEWARD_READ_CAPABILITIES.includes(capability))) {
     return { allowed: true, approved: true };
   }
