@@ -97,3 +97,18 @@ The regression fixture uses VOWROT's real project.godot from commit
 0b19795a14debd1e4a47ce83d4ee1ee480e5807a. Its export preset is synthetic:
 VOWROT does not currently contain export_presets.cfg. The fixture proves
 configuration compatibility only, not a successful export.
+
+## From stored GLB to PackedScene
+
+With a root `project.godot`, the candidate receipt offers `godotBinding`. Pass its
+`candidateId` and `candidateSha256` with a brief to `chat_asset_bind`. The tool
+verifies the product model, adds a game reference to the same bytes and creates
+a reusable scene under `scenes/nyaninja/`. Retrying an interrupted write can reuse
+the reference. An edited scene is never replaced. Each generated scene references
+a digest-pinned binary and counts toward the shared build transfer limit.
+
+Instance the returned `bind.resource` in the intended scene separately.
+Binding provides no evidence of placement, gameplay, web export or publication.
+The Blender action test imports a rig through the candidate tool, hydrates game
+inputs, instantiates the result in headless Godot and checks the mesh, rig and
+Attack clip before exercising combat events on the same bytes.

@@ -4848,6 +4848,13 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         for (const tool of createChatAssetTools({
           projectCoordinator, projectId, ownerGoal, bucket: env.GAME_ASSETS, emit,
           getMissionRunFence: currentMissionRunFence,
+          beforeGodotBind: async source => {
+            if (source.size > MAX_PROJECT_BINARY_ASSET_IMPORT_BYTES) {
+              return { status: 'blocked', reason: 'PROJECT_BINARY_ASSET_IMPORT_LIMIT_EXCEEDED' };
+            }
+            if (missionId) await assertCurrentMissionRunFence();
+            return committedMissionDirectWriteBlock();
+          },
           renderStoredGlbPreview: executionAgent && projectCoordinator ? async ({ candidate, candidateSha256, view }) => {
             if (!/^public\/assets\/[A-Za-z0-9._-]{1,80}\.glb$/.test(candidate?.path ?? '') || !/^[a-f0-9]{64}$/.test(candidateSha256) ||
                 !['front', 'side', 'three-quarter'].includes(view)) {
@@ -7062,6 +7069,12 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       // Inspection verifies an expected hash against current project metadata before
       // reading bytes. Never replay a past success after a replacement or deletion.
       if (tool === 'game_asset_inspect') return currentAssetDigest('game');
+      if (tool === 'chat_asset_bind') {
+        const revision = await readRevision();
+        if (!Number.isSafeInteger(revision) || revision < 0) throw new Error('CHECK_REVISION_UNKNOWN');
+        const inventory = computeAssetInventoryDigest(await projectCoordinator.listProjectAssets({ projectId }));
+        return createHash('sha256').update(canonicalJson({ revision, inventory })).digest('hex');
+      }
       if (tool === 'workspace_analyze_project' || tool === 'workspace_analyze_product_experience' ||
           tool === 'game_inspect_project') {
         const revision = await readRevision();
