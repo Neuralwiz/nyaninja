@@ -293,3 +293,16 @@ test('unresolved connections retain separate investigation targets', () => {
   assert.deepEqual(repair.operations, []);
   assert.deepEqual(repair.investigations.map(item => item.parent), ['A', 'B']);
 });
+
+
+test('creative hypotheses distinguish unresolved investigations and revision identities', () => {
+  const defect = { kind: 'weak_silhouette', object: 'Body', sceneDigest: 'a'.repeat(64), workspaceRevision: 3 };
+  const investigation = { ...defect, parent: null, bone: null, view: null };
+  const pending = formulateCreativeRepairHypothesis({ defect, repair: { investigations: [investigation] } });
+  assert.equal(pending.hypothesis, null);
+  assert.equal(pending.next, 'formulate_and_test_intervention');
+  assert.equal(pending.status, 'not_run');
+  const changed = formulateCreativeRepairHypothesis({ defect: { ...defect, workspaceRevision: 4 } });
+  assert.notEqual(changed.id, pending.id);
+  assert.equal(changed.next, 'obtain_grounded_evidence');
+});
