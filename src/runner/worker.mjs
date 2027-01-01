@@ -50,7 +50,7 @@ export default {
       env.MCP_OAUTH_ENABLED === 'true' &&
       url.origin === env.STUDIO_PUBLIC_ORIGIN &&
       (
-        url.pathname === '/mcp' ||
+        url.pathname === '/mcp/oauth' ||
         url.pathname.startsWith('/oauth/') ||
         url.pathname.startsWith('/.well-known/oauth-')
       )
@@ -68,6 +68,18 @@ export default {
       });
 
       return provider.fetch(request, env, ctx);
+    }
+
+    if (
+      url.pathname === '/mcp/oauth' ||
+      url.pathname.startsWith('/mcp/oauth/') ||
+      url.pathname.startsWith('/oauth/') ||
+      url.pathname.startsWith('/.well-known/oauth-')
+    ) {
+      return new Response('Not found', {
+        status: 404,
+        headers: { 'cache-control': 'no-store' }
+      });
     }
 
     const publicEnv = publicRepairControlEnvironment(env);

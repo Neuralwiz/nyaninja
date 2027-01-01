@@ -4,10 +4,10 @@ import { handleRepairControlRequest } from './worker-api.mjs';
 import { publicRepairControlEnvironment } from './worker-environment.mjs';
 
 export function createMcpOAuthProvider({ origin, consentHandler }) {
-  const resource = new URL('/mcp', origin).href;
+  const resource = new URL('/mcp/oauth', origin).href;
 
   return new OAuthProvider({
-    apiRoute: '/mcp',
+    apiRoute: '/mcp/oauth',
     apiHandler: createOAuthMcpHandler({
       dispatch: (request, env) =>
         handleRepairControlRequest(
