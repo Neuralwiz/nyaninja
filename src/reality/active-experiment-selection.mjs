@@ -217,3 +217,16 @@ export function updateActiveResearchPosterior({ selection, outcomeId, evidenceDi
     posterior, predictiveProbability: probability, evidenceAuthentication: 'caller_required' };
   return Object.freeze({ ...body, receiptSha256: digest(body) });
 }
+
+/** Replay conditional inference; this checks arithmetic and binding, not evidence authenticity. */
+export function verifyActiveResearchPosterior(receipt, selection) {
+  try {
+    if (!object(receipt) || receipt.schema !== 'nyaninja/research/conditional-posterior/v1' ||
+        receipt.selectionSha256 !== selection?.selectionSha256 ||
+        !/^[a-f0-9]{64}$/.test(receipt.receiptSha256 ?? '')) return false;
+    const { receiptSha256, ...body } = receipt;
+    if (digest(body) !== receiptSha256) return false;
+    const replay = updateActiveResearchPosterior({ selection, outcomeId: receipt.outcomeId, evidenceDigest: receipt.evidenceDigest });
+    return replay.receiptSha256 === receiptSha256;
+  } catch { return false; }
+}
