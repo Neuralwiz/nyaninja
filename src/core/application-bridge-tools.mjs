@@ -552,6 +552,20 @@ export function createApplicationBridgeTools({
     const currentMeasurement = op => receipts.findLast(item => item.op === op && item.status === 'ok' &&
       observation?.sceneDigest && item.output?.sceneDigest === observation.sceneDigest)?.output ?? null;
     const geometry = currentMeasurement('measure_geometry');
+    const sdfMeasurements = new Map();
+    for (const receipt of receipts) {
+      if (!['measure_coverage', 'measure_features'].includes(receipt.op) || receipt.status !== 'ok') continue;
+      const output = receipt.output;
+      if (!/^[a-f0-9]{64}$/.test(observation?.sceneDigest ?? '') ||
+          output?.sceneDigest !== observation.sceneDigest ||
+          !/^[a-f0-9]{64}$/.test(output.meshIdentity ?? '') ||
+          !observation.objects?.some(obj => obj.name === output.name && obj.meshIdentity === output.meshIdentity)) continue;
+      const previous = sdfMeasurements.get(output.name) ?? {};
+      sdfMeasurements.set(output.name, { ...previous, ...output });
+    }
+    const boundGeometry = sdfMeasurements.size
+      ? { ...(geometry ?? {}), sceneDigest: observation.sceneDigest, sdfMeasurements: [...sdfMeasurements.values()] }
+      : geometry;
     // verify_structure does not emit a digest; only use it if no subsequent
     // scene-changing operation could have invalidated its measurements.
     const structureIndex = receipts.findLastIndex(item => item.op === 'verify_structure' && item.status === 'ok');
@@ -561,7 +575,7 @@ export function createApplicationBridgeTools({
     if (geometry && structure) {
       // Footprint heuristics from verify_structure are diagnostic telemetry.
       // They must not upgrade measure_geometry ground_contact to passed.
-      geometry.structureVerification = structure;
+      boundGeometry.structureVerification = structure;
     }
     const motion = currentMeasurement('sample_motion');
     const samples = Array.isArray(motion?.samples) ? motion.samples : [];
@@ -588,7 +602,7 @@ export function createApplicationBridgeTools({
       }
     }
     return {
-      geometryMeasurements: geometry,
+      geometryMeasurements: boundGeometry,
       motionMeasurement: motion ? {
         status: motion.status === 'not_run' ? 'not_run' : 'measured',
         displaced,
