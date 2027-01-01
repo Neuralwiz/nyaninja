@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateResearchDecisionValue, selectActiveResearchExperiment, verifyActiveResearchSelection, updateActiveResearchPosterior, verifyActiveResearchPosterior } from '../src/reality/active-experiment-selection.mjs';
+import { verifyResearchDecisionValue, evaluateResearchDecisionValue, selectActiveResearchExperiment, verifyActiveResearchSelection, updateActiveResearchPosterior, verifyActiveResearchPosterior } from '../src/reality/active-experiment-selection.mjs';
 
 const prior = [
   { hypothesisId: 'hypothesis_a', probability: 0.5 },
@@ -108,4 +108,19 @@ test('decision value distinguishes information from actionable improvement', () 
   assert.equal(evaluateResearchDecisionValue({ selection: bounded, actions }).selectedExperimentId, 'weak_test');
   assert.throws(() => evaluateResearchDecisionValue({ selection, actions: [actions[0], actions[0]] }), /DECISION_INVALID/);
   assert.throws(() => evaluateResearchDecisionValue({ selection: { ...selection, maxCostUnits: 0 }, actions }), /DECISION_INVALID/);
+});
+
+test('decision receipt survives serialization and rejects altered evidence or utility', () => {
+  const selection = selectActiveResearchExperiment({ prior, experiments: [weak, perfect] });
+  const actions = [
+    { id: 'action_a', utilities: { hypothesis_a: 1, hypothesis_b: 0 } },
+    { id: 'action_b', utilities: { hypothesis_a: 0, hypothesis_b: 1 } }
+  ];
+  const receipt = evaluateResearchDecisionValue({ selection, actions });
+  actions[0].utilities.hypothesis_a = 99;
+  assert.equal(receipt.actions[0].utilities.hypothesis_a, 1);
+  assert.equal(verifyResearchDecisionValue(JSON.parse(JSON.stringify(receipt)), selection), true);
+  assert.equal(verifyResearchDecisionValue({ ...receipt, changesAuthorized: true }, selection), false);
+  assert.equal(verifyResearchDecisionValue({ ...receipt, actions }, selection), false);
+  assert.equal(verifyResearchDecisionValue(receipt, selectActiveResearchExperiment({ prior, experiments: [weak] })), false);
 });
