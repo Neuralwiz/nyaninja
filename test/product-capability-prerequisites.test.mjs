@@ -303,3 +303,16 @@ test('Operator explains interrupted execution without recommending blind retries
   assert.equal(calls, 0);
   assert.match(feedback, /Reconcile its persisted effects and exact artifact identity/);
 });
+
+test('interrupted render evidence is reconciled only by later exact verified evidence', () => {
+  const input = { candidateId: candidate.output.chatAsset.assetId, candidateSha256: candidate.output.chatAsset.sha256, viewIds: [preview.output.assetId] };
+  const unknown = { kind: 'tool', name: 'chat_asset_render_evidence', status: 'unknown', input };
+  const verified = { kind: 'tool', name: 'chat_asset_render_evidence', status: 'ok', output: {
+    inputEvidence: 'verified', model: { assetId: input.candidateId, sha256: input.candidateSha256 }, suppliedViewIds: input.viewIds
+  }};
+  const resolve = rows => resolveCapabilityPrerequisites({ toolName: 'chat_asset_render_evidence', arguments: input, receipts: [candidate, inspect, preview, ...rows], availableTools: tools });
+  assert.equal(resolve([unknown, verified]).classification, 'ready');
+  assert.equal(resolve([verified, unknown]).classification, 'interrupted_execution');
+  assert.equal(resolve([unknown, { ...verified, output: { ...verified.output, suppliedViewIds: ['different'] } }]).classification, 'interrupted_execution');
+  assert.equal(resolve([unknown, { ...verified, output: { ...verified.output, inputEvidence: 'unverified' } }]).classification, 'interrupted_execution');
+});
