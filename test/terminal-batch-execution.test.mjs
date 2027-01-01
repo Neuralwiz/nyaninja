@@ -82,7 +82,7 @@ test('one failed terminal diagnostic remains isolated while sibling diagnostics 
 
 
 test('terminal timing distinguishes elapsed time from unmeasured CPU and memory', async () => {
-  const request = validateTerminalBatchInput({commands:[{id:'probe',command:'pwd'}]});
+  const request = validateTerminalBatchInput({commands:[{id:'probe',command:'pwd'},{id:'second',command:'ls'}]});
   const result = await executeReadOnlyTerminalBatch({
     container:{exec:async()=>({stdout:stream('/workspace'),stderr:stream(''),exitCode:Promise.resolve(0)})},
     commands:request.commands,readHeadTail,terminalText,maxOutputBytes:40000,maxParallelism:1
