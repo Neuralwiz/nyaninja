@@ -967,6 +967,8 @@ function compileSweptSkeletonOperations(geometry, selected, lod, requirements = 
     },
     { op: 'add_camera', args: { name: 'Camera', location: [2.4, -2.4, 1.4], lookAt: [0, 0, 0.42] } },
     { op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [2.2, -1.6, 2.2], energy: 900 } },
+    { op: 'measure_coverage', args: { name: 'Assembly' } },
+    { op: 'measure_features', args: { name: 'Assembly' } },
     { op: 'measure_geometry', args: {} },
     { op: 'inspect', args: {} }
   ];
@@ -1047,6 +1049,8 @@ function compileSmoothTransitionOperations(geometry, selected, lod) {
     },
     { op: 'add_camera', args: { name: 'Camera', location: [2.4, -2.4, 1.4], lookAt: [0, 0, 0.42] } },
     { op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [2.2, -1.6, 2.2], energy: 900 } },
+    { op: 'measure_coverage', args: { name: 'Assembly' } },
+    { op: 'measure_features', args: { name: 'Assembly' } },
     { op: 'measure_geometry', args: {} },
     { op: 'inspect', args: {} }
   ];
