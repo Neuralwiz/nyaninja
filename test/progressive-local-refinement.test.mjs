@@ -266,3 +266,28 @@ test('spatial preservation agrees with exhaustive float64 reference', { skip: !b
     assert.deepEqual(receipt(ran, 'run_isolated_script').result.matches, [true,true,true,true,true]);
   });
 });
+
+
+test('projection identity rejects edited geometry, transforms and unbound legacy sources', { skip: !blenderAvailable }, async () => {
+  await withRunner(async runner => {
+    const source = [
+      'import blender_geom_lib as geom',
+      'obj = bpy.data.objects["Body"]',
+      'initial = geom.projection_source_status(obj)["applicable"]',
+      'old = obj.data.vertices[0].co.copy()',
+      'obj.data.vertices[0].co.x += 0.001',
+      'edited = geom.projection_source_status(obj)["applicable"]',
+      'obj.data.vertices[0].co = old',
+      'obj.location.x += 0.1',
+      'transformed = geom.projection_source_status(obj)["applicable"]',
+      'del obj["nyaninjaProjectionIdentity"]',
+      'legacy = geom.projection_source_status(obj)["applicable"]',
+      'result = {"initial": initial, "edited": edited, "transformed": transformed, "legacy": legacy}'
+    ].join('\\n');
+    const ran = await runner.run({ schema: 'nyaninja/blender-bridge-request/v1', resetScene: true,
+      operations: [{ op: 'add_sdf_mesh', args: { name: 'Body', resolution: 12, smoothK: 0, tolerance: 0, primitives: [{ kind: 'sphere', center: [0,0,0], radius: 0.5 }] } },
+        { op: 'run_isolated_script', args: { path: 'assets/application/scripts/projection_identity.py', source } }] });
+    assert.equal(ran.status, 'ok', JSON.stringify(ran).slice(0,600));
+    assert.deepEqual(receipt(ran, 'run_isolated_script').result, { initial: true, edited: false, transformed: false, legacy: false });
+  });
+});
