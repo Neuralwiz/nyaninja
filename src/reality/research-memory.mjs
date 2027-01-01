@@ -25,6 +25,7 @@ export function compileResearchMemory({ question, cycles, knowledgeGaps = [], ca
 
   const cycleIds = new Set();
   const outcomes = [];
+  const verificationIds = new Set();
   for (const cycle of cycles) {
     if (!object(cycle) || !validId(cycle.cycleId) || !validDigest(cycle.planSha256) ||
         !Array.isArray(cycle.verificationReceipts) || cycle.verificationReceipts.length > 12) fail('RESEARCH_MEMORY_CYCLE_INVALID');
@@ -32,6 +33,8 @@ export function compileResearchMemory({ question, cycles, knowledgeGaps = [], ca
     cycleIds.add(cycle.cycleId);
     for (const receipt of cycle.verificationReceipts) {
       if (!verifyResearchVerificationReceipt(receipt) || receipt.planSha256 !== cycle.planSha256) fail('RESEARCH_MEMORY_RECEIPT_INVALID');
+      if (verificationIds.has(receipt.verificationSha256)) fail('RESEARCH_MEMORY_RECEIPT_DUPLICATE');
+      verificationIds.add(receipt.verificationSha256);
       outcomes.push({ cycleId: cycle.cycleId, planSha256: cycle.planSha256, experimentId: receipt.experimentId,
         verdict: receipt.verdict, checks: receipt.checks, verificationSha256: receipt.verificationSha256 });
     }
@@ -108,7 +111,15 @@ export function compileResearchMemory({ question, cycles, knowledgeGaps = [], ca
         : covered.length ? 'targets_explicit_unresolved_knowledge_gaps' : 'no_gap_coverage' };
   }).sort((a,b) => Number(b.withinBudget)-Number(a.withinBudget) || b.gapPriority-a.gapPriority ||
     b.gapCoverage-a.gapCoverage || a.costUnits-b.costUnits || a.id.localeCompare(b.id));
-  const selected = ranked.filter(item => item.withinBudget && !item.previouslyExecuted && item.gapCoverage > 0).slice(0, budget.maxExperiments);
+  const selected = [];
+  let remainingCostUnits = budget.maxCostUnits;
+  for (const item of ranked) {
+    if (selected.length >= budget.maxExperiments) break;
+    if (!item.withinBudget || item.previouslyExecuted || item.gapCoverage === 0 ||
+        item.costUnits > remainingCostUnits) continue;
+    selected.push(item);
+    remainingCostUnits -= item.costUnits;
+  }
   const successful = outcomes.filter(item => item.verdict === 'criteria_satisfied').length;
   const falsified = outcomes.filter(item => item.verdict === 'falsified').length;
   const inconclusive = outcomes.filter(item => item.verdict === 'inconclusive').length;
