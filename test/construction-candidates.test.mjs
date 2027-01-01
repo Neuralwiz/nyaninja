@@ -164,3 +164,11 @@ test('experiments support authored categorical strategies without predefined met
     ...experiment, candidates: [{ id: 'a', parameters: { strategy: {} } }, experiment.candidates[1]]
   }), /CANDIDATES_INVALID/);
 });
+
+test('equally measured candidates have a reproducible selection independent of trial order', () => {
+  const metrics = { 'size:Body:z': 2, 'topology:Body:closed': 1 };
+  const a = { id: 'a', metrics, ...judgeCandidate(plan, metrics) };
+  const b = { id: 'b', metrics, ...judgeCandidate(plan, metrics) };
+  assert.equal(selectCandidate(plan, [a, b]).id, 'a');
+  assert.equal(selectCandidate(plan, [b, a]).id, 'a');
+});
