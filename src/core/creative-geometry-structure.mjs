@@ -1160,6 +1160,7 @@ export function compileConstructionOperations({
   // anatomy or ground supports to make an incomplete brief appear complete.
   const ungrounded = [];
   if (!segments.length) ungrounded.push('NO_AUTHORED_SEGMENTS');
+  if (segments.length > 24) ungrounded.push('SKELETON_SEGMENT_LIMIT_EXCEEDED');
   if ((geometry.parts.some(part => part.branching) || geometry.parts.some(part => (part.modifiers ?? []).includes('branching')))
       && !segments.some(segment => segment.role === 'branch')
       && !geometry.parts.some(part => /(?:deck|platform|arch)/i.test(part.role))) {
@@ -1185,7 +1186,7 @@ export function compileConstructionOperations({
   }
   operations.push({
     op: 'build_skeleton',
-    args: { name: 'Body', semanticId: 'body', segments: segments.slice(0, 24), voxelSize: 0.028, groundZ: 0.0, displace: 0.012 }
+    args: { name: 'Body', semanticId: 'body', segments, voxelSize: 0.028, groundZ: 0.0, displace: 0.012 }
   });
   operations.push({ op: 'solve_ground_contact', args: { name: 'Body', groundZ: 0.0 } });
   operations.push({ op: 'shade_smooth', args: { name: 'Body' } });
