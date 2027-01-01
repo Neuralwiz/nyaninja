@@ -283,3 +283,24 @@ export function verifyResearchDecisionValue(receipt, selection) {
     return evaluateResearchDecisionValue({ selection, actions: receipt.actions }).receiptSha256 === receiptSha256;
   } catch { return false; }
 }
+
+/** Advisory decision ranking restricted to an already verified research plan. */
+export function evaluatePlanBoundResearchDecisionValue({ plan, receipt, actions } = {}) {
+  if (!verifyPlanBoundActiveResearchSelection(receipt, plan))
+    fail('ACTIVE_RESEARCH_DECISION_PLAN_INVALID');
+  const decision = evaluateResearchDecisionValue({ selection: receipt.selection, actions });
+  const body = { schema: 'nyaninja/research/plan-bound-decision-value/v1',
+    researchPlanSha256: plan.receiptSha256, selectionReceiptSha256: receipt.receiptSha256,
+    decision, changesAuthorized: false };
+  return Object.freeze({ ...body, receiptSha256: digest(body) });
+}
+
+export function verifyPlanBoundResearchDecisionValue(result, plan, receipt) {
+  try {
+    if (!object(result) || result.schema !== 'nyaninja/research/plan-bound-decision-value/v1' ||
+        !/^[a-f0-9]{64}$/.test(result.receiptSha256 ?? '')) return false;
+    const { receiptSha256, ...body } = result;
+    return digest(body) === receiptSha256 &&
+      evaluatePlanBoundResearchDecisionValue({ plan, receipt, actions: result.decision?.actions }).receiptSha256 === receiptSha256;
+  } catch { return false; }
+}
