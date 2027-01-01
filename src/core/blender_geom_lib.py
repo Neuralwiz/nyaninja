@@ -4052,6 +4052,32 @@ def _outside_vertices_preserved(before, after, epsilon=1e-6):
 
 
 def refine_local(obj, tolerance, max_vertices, max_regions=4, center=None, radius=None):
+    """Run local refinement on a private mesh; publish only after validation."""
+    original = obj.data
+    if original.shape_keys:
+        raise ValueError("BLENDER_REGION_SHAPE_KEYS_UNSUPPORTED")
+    original_name = original.name
+    obj.data = original.copy()
+    try:
+        report = _refine_local_candidate(obj, tolerance, max_vertices, max_regions, center, radius)
+    except BaseException:
+        candidate = obj.data
+        obj.data = original
+        if candidate != original and candidate.users == 0:
+            bpy.data.meshes.remove(candidate)
+        raise
+    if report["verticesAfter"] == report["verticesBefore"]:
+        candidate = obj.data
+        obj.data = original
+        if candidate.users == 0:
+            bpy.data.meshes.remove(candidate)
+    elif original.users == 0 and not original.use_fake_user:
+        bpy.data.meshes.remove(original)
+        obj.data.name = original_name
+    return report
+
+
+def _refine_local_candidate(obj, tolerance, max_vertices, max_regions=4, center=None, radius=None):
     """Subdivide only regions whose edges are longer than the requested tolerance."""
     if np is None:
         raise ValueError("BLENDER_NUMPY_REQUIRED")
