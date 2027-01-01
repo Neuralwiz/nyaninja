@@ -2,11 +2,34 @@ import { readAccessEmail } from './owner-workspace-http.mjs';
 import { coordinator } from './repair-control-http.mjs';
 import { projectAccessKeyFromRequest } from './project-access.mjs';
 import { resolveWorkspaceProjectKey } from './owner-workspace-http.mjs';
+import { ownerWorkspaceSessionFromRequest, ownerWorkspaceCoordinatorName } from './owner-workspace.mjs';
 
 const escape = value => String(value ?? '').replace(
   /[&<>"']/g,
   char => `&#${char.charCodeAt(0)};`
 );
+
+async function projectField(request, env) {
+  const session = ownerWorkspaceSessionFromRequest(request);
+  if (session) {
+    try {
+      const workspace = coordinator(env, ownerWorkspaceCoordinatorName(session.workspaceId));
+      const access = await workspace.authorizeOwnerWorkspace(session);
+      if (access?.authorized && !access.mergedInto) {
+        const snapshot = await workspace.readOwnerWorkspace({ session, includeKeys: false });
+        const projects = (snapshot?.projects ?? []).filter(item => /^[a-f0-9]{32}$/.test(item?.projectId ?? ''));
+        if (projects.length) {
+          const options = projects.map(item => '<option value="' + escape(item.projectId) + '">' +
+            escape(item.title || item.projectId) + '</option>').join('');
+          return '<label>Projekt<select name="projectId" required><option value="">Välj projekt</option>' +
+            options + '</select></label>';
+        }
+      }
+    } catch { /* Preserve the existing manually authorized project path. */ }
+  }
+  return '<label>Projekt-ID<input name="projectId" required pattern="[a-f0-9]{32}" minlength="32" maxlength="32" autocapitalize="none" spellcheck="false" aria-describedby="project-help"></label>' +
+    '<small id="project-help">Ange ID för ett befintligt projekt som du har åtkomst till (32 gemena hextecken).</small>';
+}
 
 function reject(status = 403) {
   return new Response('Authorization denied. Restart the connection.', {
@@ -52,7 +75,7 @@ export const mcpConsentHandler = {
 body { max-width: 34rem; margin: 3rem auto; padding: 0 1.25rem; background: #101114; color: #f3f4f6; line-height: 1.55; }
 h1 { font-size: 1.65rem; }
 form { padding: 1.25rem; border: 1px solid #444; border-radius: 12px; background: #191b20; }
-input[name="projectId"] { display: block; box-sizing: border-box; width: 100%; padding: .8rem; margin: .5rem 0; font: inherit; border: 1px solid #666; border-radius: 6px; }
+input[name="projectId"], select[name="projectId"] { display: block; box-sizing: border-box; width: 100%; padding: .8rem; margin: .5rem 0; font: inherit; border: 1px solid #666; border-radius: 6px; }
 button { font: inherit; padding: .65rem 1rem; border: 1px solid #777; border-radius: 8px; margin: .25rem .5rem .25rem 0; }
 button[value="approve"] { background: #ff9a45; color: #171717; border-color: #ff9a45; }
 :focus-visible { outline: 2px solid #ff9a45; outline-offset: 3px; }
@@ -68,10 +91,7 @@ ${details.redirectIsLoopback ? '<p>Varning: lokal klient.</p>' : ''}
 Ingen terminalexekvering eller skrivåtkomst.</p>
 <form method="post">
 <input type="hidden" name="handle" value="${escape(consent.handle)}">
-<label>Projekt-ID
-<input name="projectId" required pattern="[a-f0-9]{32}" minlength="32" maxlength="32" autocapitalize="none" spellcheck="false" aria-describedby="project-help">
-<small id="project-help">Ange ID för ett befintligt projekt som du har åtkomst till (32 gemena hextecken).</small>
-</label>
+${await projectField(request, env)}
 <p><label><input type="checkbox" name="computerObserve" value="yes">
 Tillåt även mätning av CPU, minne, disk och antal jobb med en fast systemkontroll
 i projektets redan aktiva Linux-miljö. Inga egna kommandon. En sovande miljö startas inte.</label></p>
