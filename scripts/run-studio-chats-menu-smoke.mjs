@@ -126,13 +126,14 @@ const openMenu = async page => {
   await page.waitForSelector('#missionLibraryList .rail-chat');
 };
 
-// Desktop: the history lives in a deliberate overlay drawer, not a permanent side column.
+// Desktop: all accessible conversations share a single docked history.
 {
   missions = journal();
   const { context, page, errors } = await open({ width: 1440, height: 900 });
   await openMenu(page);
+  await page.waitForSelector('#missionLibraryList [data-mission-id="m-platform"]');
   const list = await rows(page);
-  check('the overlay menu lists every conversation, newest first', list.map(item => item.id).join() === 'm-slot,m-busy,m-cafe', list.map(item => item.id).join());
+  check('the history lists every conversation across projects, newest first', list.map(item => item.id).join() === 'm-slot,m-busy,m-platform,m-cafe', list.map(item => item.id).join());
   check('the open conversation is marked', list[0].current === true);
   check('the chat header names the open conversation', (await page.textContent('#chatTitle')) === 'Bygg ett slotspel med lyktor och free spins');
   check('the project is named once, in the header; the menu lists its chats', (await page.textContent('#projectTitle')) === 'Lantern Tide' && (await page.textContent('#railCurrentTitle')) === 'Chattar');
@@ -147,7 +148,7 @@ const openMenu = async page => {
   await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Fortsätter i samma chatt.'));
   check('a new message continues the same conversation', chats.at(-1)?.missionId === 'm-cafe', JSON.stringify(chats.at(-1)));
 
-  // Opening a conversation dismisses the drawer; reopen it for history management.
+  check('desktop history stays docked after opening a conversation', await page.isVisible('#studioRail'));
   await openMenu(page);
   // Delete a conversation that is not open.
   await page.hover('#missionLibraryList .rail-chat[data-mission-id="m-slot"]');
@@ -177,13 +178,18 @@ const openMenu = async page => {
   check('…and starts an empty new chat', (await page.textContent('#chatTitle')) === 'Ny chatt');
   await page.reload({ waitUntil: 'load' });
   await openMenu(page);
-  check('after a reload the deleted conversations stay gone', (await rows(page)).map(item => item.id).join() === 'm-busy');
+  await page.waitForSelector('#missionLibraryList [data-mission-id="m-platform"]');
+  check('after a reload the deleted conversations stay gone', (await rows(page)).map(item => item.id).join() === 'm-busy,m-platform');
 
   // Another project's conversation.
+  await page.click('#viewProjects');
   await page.click('.rail-project-head');
   await page.waitForSelector('.rail-project .rail-chat[data-mission-id="m-platform"]');
   check('other projects list their own conversations', true);
-  await page.click('.rail-project .rail-chat[data-mission-id="m-platform"] .rail-chat-open');
+  await page.click('#viewChats');
+  await page.fill('#missionLibrarySearch', 'två banor');
+  check('search finds the chat across projects exactly once', (await rows(page)).map(item => item.id).join() === 'm-platform');
+  await page.press('#missionLibrarySearch', 'Enter');
   await page.waitForFunction(projectB => localStorage.getItem('nyaninja.project.v1') === projectB, projectB);
   await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Svar i m-platform.'));
   check('opening it switches project and continues that conversation', (await page.textContent('#projectTitle')) === 'Hoppa högt');

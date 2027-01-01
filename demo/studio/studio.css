@@ -1729,7 +1729,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 }
 .rail-scroll { scrollbar-gutter: stable; }
 .rail-new[hidden], .quick-chat[hidden] { display: none; }
-.rail-new:first-child { background: var(--ink-2); }
+.rail-new:first-child { background: var(--ink-3); }
 .rail-new {
   white-space: nowrap;
   justify-content: center;
@@ -2729,4 +2729,55 @@ html.keyboard-open .studio .project-preview.active.browser-live iframe { min-hei
   .studio.preview-expanded .studio-header { transition: none; }
   .studio-rail, .starter, .prompt-row, .send { animation: none; transition: none; }
   .starter:active { transform: none; }
+}
+
+/* Conversation navigation. Only the history scrolls on a normal-height display. */
+.rail-views {
+  display: flex;
+  flex: none;
+  gap: 18px;
+  padding-inline: 9px;
+  border-bottom: 1px solid var(--line-1);
+}
+.rail-views button, .rail-more {
+  background: none;
+  border: 0;
+  color: var(--text-3);
+  padding: 9px 1px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+.rail-views button { border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.rail-views button[aria-pressed=true] { border-color: var(--accent); color: var(--text-1); }
+.rail-views button:hover, .rail-more:hover { color: var(--text-1); }
+.rail-more { width: 100%; margin-top: 4px; border-radius: 9px; }
+.rail-more:hover { background: var(--ink-2); }
+.rail-chat-title small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--text-4); font-size: var(--fs-xs); font-weight: 400; }
+.rail-scroll { scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+.rail-chat-open { padding-right: 8px; }
+.rail-chat-open .rail-chat-when { display: none; }
+.rail-chat-title { line-height: 1.5; }
+.rail-chat .rail-chat-open { padding-right: 36px; }
+.rail-new:first-child:hover { background: var(--line-2); }
+.rail-new[hidden] + .rail-new { background: var(--ink-2); }
+.rail-search input { background: var(--ink-2); border-color: transparent; border-radius: 10px; }
+.rail-search input:focus { box-shadow: inset 0 0 0 1px var(--text-4); }
+.rail-docked .quick-chat { display: none; }
+.chat-loading {
+  position: absolute;
+  z-index: 39;
+  inset: calc(var(--studio-header-height) + 12px) auto auto 50%;
+  transform: translateX(-50%);
+  font-size: var(--fs-sm);
+  color: var(--text-1);
+  background: var(--ink-2);
+  padding: 8px 16px;
+  border-radius: 20px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .rail-chat-open { min-height: 36px; }
+}
+@media (hover: none), (pointer: coarse) {
+  .rail-chat .rail-chat-open { padding-right: 8px; }
+  .rail-views button, .rail-more { min-height: 44px; }
 }
