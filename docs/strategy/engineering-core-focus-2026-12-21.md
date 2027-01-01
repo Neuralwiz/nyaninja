@@ -77,6 +77,17 @@ Severity reflects impact on autonomous coding of real repositories, including Ny
 | P1 | Cross-run causal lessons hydrate only the current run journal | `causal-learning.mjs`, `journal.mjs` | Persist admitted lessons via existing project-memory `lesson` kind |
 | P2 | Chat composition moved out of the Worker entrypoint | `chat-runtime.mjs` owns `runNyaNinjaChat`; `worker-api.mjs` routes and re-exports | Keep one Operator and one `handleXaiChat` contract; continue extracting remaining route handlers without a second runtime |
 
+## Integration-first maturity gates (2027-01-01)
+
+The goal is to use NyaNinja's intelligence rather than continually expand its architecture. These gates refine the existing core focus, not a separate implementation queue. All remain unproven until exact end-to-end evidence is recorded.
+
+1. Computational intelligence: verified method evidence changes an actual algorithm choice on an unseen workload, compared with fixed baselines at equal correctness and measured cost.
+2. Creative reality closure: a scene-bound observation leads to an authored intervention, isolated execution and independent verification of the same product; rejected candidates preserve the baseline.
+3. Original vertical slice: ordinary Studio chat produces an original playable encounter without silent legacy recipe substitution; verify asset identity, runtime behavior and delivery.
+4. Knowledge transfer: verified methods improve a different project without transferring asset identity or inheriting verification.
+
+These are acceptance gates, not permission to add new engines or bypass existing engineering acceptance, security or deployment requirements. Recheck open PRs and current source first. Prefer closing failed checks and proving existing paths over accumulating speculative work.
+
 ## Immediate execution order
 
 Recheck issue state, current source and open PRs before acting on dated gap references. Do not recreate a capability already merged or treat a pending PR as deployed.
