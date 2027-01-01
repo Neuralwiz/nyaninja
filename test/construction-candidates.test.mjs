@@ -122,3 +122,17 @@ test('incomplete ranking evidence cannot select a winner in either input order',
   assert.equal(selectCandidate(scored, [a, b]).id, 'b');
   assert.equal(selectCandidate(scored, [b, a]).id, 'b');
 });
+
+test('missing defect and structural observations are not zero defects', () => {
+  const metrics = ['structure:unsatisfied', 'visual:defects'].map(metric => {
+    const [kind, a] = metric.split(':');
+    return { metric, kind, a };
+  });
+  assert.deepEqual(measureCandidate(metrics, {
+    verification: { status: 'passed' }, visual: { status: 'measured' }
+  }), { 'structure:unsatisfied': null, 'visual:defects': null });
+  assert.deepEqual(measureCandidate(metrics, {
+    verification: { status: 'passed', unsatisfied: [], missing: [] },
+    visual: { status: 'measured', defects: [] }
+  }), { 'structure:unsatisfied': 0, 'visual:defects': 0 });
+});
