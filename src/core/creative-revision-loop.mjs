@@ -19,6 +19,7 @@ export function formulateCreativeRepairHypothesis({ defect = null, repair = null
   }
   const trial = defect.plantTrial;
   if (defect.kind === 'foot_sliding' && trial?.status === 'measured' && trial.applied === false &&
+      repairDefectIdentity(defect) !== null && trial.workspaceRevision === defect.workspaceRevision &&
       trial.sceneDigest === defect.sceneDigest && trial.bone === defect.bone && trial.armature === defect.object) {
     return Object.freeze({
       schema: 'nyaninja/creative-repair-hypothesis/v1',
