@@ -172,3 +172,15 @@ test('equally measured candidates have a reproducible selection independent of t
   assert.equal(selectCandidate(plan, [a, b]).id, 'a');
   assert.equal(selectCandidate(plan, [b, a]).id, 'a');
 });
+
+test('distance metrics require two distinct objects and match the exact unordered pair', () => {
+  assert.throws(() => normalizeConstructionExperiment({
+    ...plan, objective: { metric: 'distance:Body:Body', direction: 'minimize' }
+  }), /CANDIDATE_METRIC_INVALID/);
+  const metric = { metric: 'distance:Body:Arm', kind: 'distance', a: 'Body', b: 'Arm' };
+  const geometry = { pairs: [
+    { kind: 'non_penetration', a: 'Body', b: 'Leg', distance: 0 },
+    { kind: 'non_penetration', a: 'Arm', b: 'Body', distance: 0.25 }
+  ] };
+  assert.equal(measureCandidate([metric], { geometry })[metric.metric], 0.25);
+});
