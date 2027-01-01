@@ -516,7 +516,6 @@ export class NyaNinjaExecutionAgent extends Agent {
       const container = await this.ensureContainer();
       const lifecycle = this.containerLifecycle ?? { restoredFromSnapshot: false, processesPreserved: true, reported: true };
       const reportRestore = lifecycle.restoredFromSnapshot === true && lifecycle.reported !== true;
-      if (reportRestore) lifecycle.reported = true;
       const cached = await this.ctx.storage.get(TOOLCHAIN_CACHE_KEY);
       const instanceForReuse = await this.readContainerInstance();
       const requiredToolchain = ["node", "npm", "python3", "numpy", "git", "ffmpeg", "blender", "mujoco", "mujocoPython", "godot", "blenderPython", "blenderNumpy"];
@@ -524,7 +523,9 @@ export class NyaNinjaExecutionAgent extends Agent {
         cached?.schema === TOOLCHAIN_CACHE_SCHEMA &&
         Array.isArray(cached.toolchain) && cached.toolchain.length > 0 && cached.toolchain.length <= 12 &&
         requiredToolchain.every(name => cached.toolchain.some(tool => tool?.name === name)) &&
-        (!cached.containerInstanceId || cached.containerInstanceId === instanceForReuse?.instanceId);
+        typeof cached.containerInstanceId === "string" &&
+        cached.containerInstanceId.length > 0 &&
+        cached.containerInstanceId === instanceForReuse?.instanceId;
       await this.flushContainerSnapshot();
       const observed = JSON.parse(await runPython(container, COMPUTER_OBSERVE_SCRIPT, reuseToolchain ? { toolchain: cached.toolchain } : {}));
       if (observed?.schema !== "nyaninja/linux-computer-observation/v1" ||
@@ -545,6 +546,10 @@ export class NyaNinjaExecutionAgent extends Agent {
       const imageIdentity = toolchainIdentity(toolchain);
       const toolchainReused = reuseToolchain && observed.toolchainReused === true;
       const instance = await this.readContainerInstance();
+      if (toolchainReused &&
+          instance?.instanceId !== instanceForReuse?.instanceId) {
+        throw new Error("COMPUTER_OBSERVATION_INSTANCE_CHANGED");
+      }
       const workerRevision = typeof this.env?.CF_VERSION_METADATA?.tag === "string" ? this.env.CF_VERSION_METADATA.tag : null;
       const workerVersionId = typeof this.env?.CF_VERSION_METADATA?.id === "string" ? this.env.CF_VERSION_METADATA.id : null;
       const worlds = await this.ctx.storage.get(PROJECT_WORLDS_KEY);
@@ -642,7 +647,13 @@ export class NyaNinjaExecutionAgent extends Agent {
         });
       }
       if (guard) await guard.assertCurrent();
-      return { ...body, digest: createHash("sha256").update(canonicalJson(body)).digest("hex"), observedAt: Date.now() };
+      const receipt = {
+        ...body,
+        digest: createHash("sha256").update(canonicalJson(body)).digest("hex"),
+        observedAt: Date.now()
+      };
+      if (reportRestore) lifecycle.reported = true;
+      return receipt;
     } finally {
       guard?.close();
     }
