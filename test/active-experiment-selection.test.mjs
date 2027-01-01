@@ -64,8 +64,12 @@ test('conditional posterior feeds the next selection and retains evidence identi
   assert.throws(()=>updateActiveResearchPosterior({selection,outcomeId:'outcome_a',evidenceDigest:'fake'}),/BINDING_INVALID/);
 });
 test('impossible observed outcome requires model revision instead of invented probabilities',()=>{
-  const selection=selectActiveResearchExperiment({prior:[{hypothesisId:'hypothesis_a',probability:1},{hypothesisId:'hypothesis_b',probability:0}],experiments:[perfect]});
-  assert.throws(()=>updateActiveResearchPosterior({selection,outcomeId:'outcome_b',evidenceDigest:'b'.repeat(64)}),/MODEL_CONTRADICTION/);
+  const experiment = { ...perfect, outcomes: [...perfect.outcomes, { id: 'impossible_outcome', likelihoods: prior.map(item => ({ hypothesisId: item.hypothesisId, probability: 0 })) }] };
+  const selection = selectActiveResearchExperiment({ prior, experiments: [experiment] });
+  assert.equal(selection.status, 'selected');
+  assert.throws(() => updateActiveResearchPosterior({ selection, outcomeId: 'impossible_outcome', evidenceDigest: 'b'.repeat(64) }), /MODEL_CONTRADICTION/);
+  const certain = selectActiveResearchExperiment({ prior: [{ hypothesisId: 'hypothesis_a', probability: 1 }, { hypothesisId: 'hypothesis_b', probability: 0 }], experiments: [perfect] });
+  assert.equal(certain.status, 'no_information_gain');
 });
 
 
