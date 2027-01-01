@@ -461,3 +461,25 @@ test('Method Memory keeps the swept-root lessons bound to the stored method', as
     environmentDigest
   }).reason, 'CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
 });
+
+test('replaying the same construction evidence does not inflate learned cases', async () => {
+  const store = memory();
+  const library = createConstructionMethodLibrary({projectMemoryStore:store,projectId:'p1'});
+  const rows = ['Cup','Shell'].flatMap(object => [
+    invokeReceipt({object,resolution:24,lostFeatures:['lost_sharp_edges'],coveragePercent:100,vertices:400,maxVertices:6000}),
+    invokeReceipt({object,resolution:24,lostFeatures:[],coveragePercent:100,vertices:1440,maxVertices:6000,op:'refine_local'})
+  ]);
+  assert.equal((await ingestVerifiedConstructionCases(library,rows,{environmentDigest})).stored,1);
+  assert.equal((await ingestVerifiedConstructionCases(library,rows,{environmentDigest})).stored,0);
+  assert.equal(library.list()[0].verifiedCases.length,2);
+  assert.equal(store.rows.length,1);
+});
+
+test('future-dated method evidence cannot authorize reuse', () => {
+  const now = Date.now();
+  const record = createConstructionMethodRecord({
+    methodId:'local_refine_sampling',technique:'local_refine',environmentDigest,storedAt:now+1000,
+    verifiedCases:['Cup','Shell'].map(object=>({object,situation:measurement({object,lostFeatures:['lost_sharp_edges']}),quality:{preserved:true,coveragePercent:100}}))
+  });
+  assert.equal(assessConstructionMethodReuse(record,{environmentDigest,now,situation:measurement({object:'Tray',lostFeatures:['lost_sharp_edges']})}).reason,'CONSTRUCTION_METHOD_STALE');
+});
