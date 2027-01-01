@@ -2129,6 +2129,8 @@ def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08, tolerance=Non
             bm.to_mesh(obj.data)
             bm.free()
             obj.data.update()
+    bpy.context.view_layer.update()
+    obj["nyaninjaProjectionIdentity"] = _projection_identity(obj)
     return obj
 
 
@@ -2983,6 +2985,40 @@ _REUSE_STATS = {
     "impact": None
 }
 REQUIRED_OBSERVATION_IDENTITIES = ("sourceDigest", "meshIdentity", "capabilityVersion")
+
+
+def _projection_identity(obj):
+    """Exact geometry and coordinate-frame identity for destructive projection."""
+    mesh = obj.data
+    hashed = hashlib.sha256()
+    hashed.update((_source_digest(obj) or "").encode("ascii"))
+    for row in obj.matrix_world:
+        for value in row:
+            hashed.update(float(value).hex().encode("ascii") + b";")
+    hashed.update(("%d:%d:%d:" % (len(mesh.vertices), len(mesh.edges), len(mesh.polygons))).encode("ascii"))
+    for vertex in mesh.vertices:
+        for value in vertex.co:
+            hashed.update(float(value).hex().encode("ascii") + b";")
+    for edge in mesh.edges:
+        hashed.update(("%d,%d;" % tuple(edge.vertices)).encode("ascii"))
+    for poly in mesh.polygons:
+        hashed.update((",".join(str(i) for i in poly.vertices) + ";").encode("ascii"))
+    return hashed.hexdigest()
+
+
+def projection_source_status(obj):
+    """Do not authorize projection from an unbound or modified source mesh."""
+    if not _source_digest(obj):
+        return {"applicable": False, "reason": "SDF_SOURCE_MISSING"}
+    recorded = obj.get("nyaninjaProjectionIdentity")
+    if not isinstance(recorded, str) or len(recorded) != 64:
+        return {"applicable": False, "reason": "SDF_PROJECTION_IDENTITY_MISSING"}
+    bpy.context.view_layer.update()
+    if obj.data.shape_keys or len(obj.modifiers):
+        return {"applicable": False, "reason": "SDF_PROJECTION_DEFORMATION_UNSUPPORTED"}
+    if recorded != _projection_identity(obj):
+        return {"applicable": False, "reason": "SDF_PROJECTION_IDENTITY_CHANGED"}
+    return {"applicable": True, "reason": "SDF_PROJECTION_IDENTITY_MATCH"}
 
 
 def sdf_source_field(obj):
