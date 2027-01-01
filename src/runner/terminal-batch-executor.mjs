@@ -10,9 +10,18 @@ export async function executeReadOnlyTerminalBatch({
       !Number.isInteger(maxParallelism) || maxParallelism < 1 || maxParallelism > MAX_TERMINAL_BATCH_PARALLELISM) {
     throw new Error('TERMINAL_BATCH_EXECUTOR_INPUT_INVALID');
   }
+  const batchStarted = performance.now();
   const results = new Array(commands.length);
   let nextIndex = 0;
   const runOne = async item => {
+    const started = performance.now();
+    let dispatchedAt = null;
+    const timing = () => ({
+      elapsedMs: Math.max(0, performance.now() - started),
+      dispatchToSettlementMs: dispatchedAt === null ? null : Math.max(0, performance.now() - dispatchedAt),
+      cpuTimeMs: null, peakMemoryBytes: null,
+      semantics: 'host_monotonic_wall_time_not_cpu_time'
+    });
     let process = null;
     let cleanup = null;
     const stopGroup = () => {
@@ -27,6 +36,7 @@ export async function executeReadOnlyTerminalBatch({
       if (signal?.aborted) throw new Error('MISSION_RUN_FENCE_REJECTED');
       await assertCurrent();
       if (signal?.aborted) throw new Error('MISSION_RUN_FENCE_REJECTED');
+      dispatchedAt = performance.now();
       process = await container.exec([
         'setsid', 'timeout', '--signal=TERM', '--kill-after=2', String(item.timeoutSeconds),
         item.executable, ...item.argv
@@ -46,7 +56,7 @@ export async function executeReadOnlyTerminalBatch({
       if (signal?.aborted) throw new Error('MISSION_RUN_FENCE_REJECTED');
       return {
         id: item.id, command: item.command, cwd: item.cwd,
-        exitCode, success: exitCode === 0,
+        exitCode, success: exitCode === 0, timing: timing(),
         stdout: redactTerminalOutput(terminalText(stdoutCaptured)), stderr: redactTerminalOutput(terminalText(stderrCaptured)),
         outputTruncated: stdoutCaptured.truncated || stderrCaptured.truncated,
         ...(exitCode === 124 ? { timedOut: true } : {})
@@ -56,7 +66,7 @@ export async function executeReadOnlyTerminalBatch({
       const code = String(signal?.aborted ? 'MISSION_RUN_FENCE_REJECTED' : error?.message ?? error?.code ?? 'TERMINAL_BATCH_COMMAND_FAILED');
       return {
         id: item.id, command: item.command, cwd: item.cwd,
-        exitCode: null, success: false,
+        exitCode: null, success: false, timing: timing(),
         errorCode: /^[A-Z0-9_:-]{1,120}$/.test(code) ? code : 'TERMINAL_BATCH_COMMAND_FAILED'
       };
     }
@@ -74,6 +84,7 @@ export async function executeReadOnlyTerminalBatch({
     successfulCount: results.filter(item => item.success).length,
     failedCount: results.filter(item => !item.success).length,
     commandCount: results.length,
+    timing: { elapsedMs: Math.max(0, performance.now() - batchStarted), parallelismLimit: maxParallelism, semantics: 'host_monotonic_wall_time_not_cpu_time' },
     commands: results
   };
 }
