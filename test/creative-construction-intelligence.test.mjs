@@ -228,7 +228,7 @@ test('construction method prefers targeted repair and never selects a recipe', (
 
 test('visual repair stays targeted and preserves unaffected objects', () => {
   const observation = {
-    sceneDigest: 'a'.repeat(64),
+    sceneDigest: 'a'.repeat(64), workspaceRevision: 1,
     objects: [
       { name: 'Core', type: 'MESH', materials: ['Hide'], scale: [1, 1, 1] },
       { name: 'Plate', type: 'MESH', materials: ['Crystal'], scale: [1, 1, 1] }
@@ -236,13 +236,14 @@ test('visual repair stays targeted and preserves unaffected objects', () => {
   };
   const grounded = groundVisualDefects({
     defects: [{ kind: 'weak_silhouette', object: 'Core', view: 'front' }],
-    observation
+    observation, workspaceRevision: 1
   });
   assert.equal(grounded.defects[0].object, 'Core');
   assert.deepEqual(grounded.defects[0].preservedObjects, ['Plate']);
   const repair = proposeTargetedRepairs({ grounded, observation });
   assert.equal(repair.regenerateEntireAsset, false);
-  assert.equal(repair.operations.some(item => item.op === 'transform' && item.args.name === 'Core'), true);
+  assert.equal(repair.operations.length, 0);
+  assert.ok(repair.investigations.some(item => item.kind === 'weak_silhouette' && item.object === 'Core' && item.preserveUnaffected === true));
 });
 
 test('animation quality is not inferred from clip existence', () => {
