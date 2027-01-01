@@ -248,3 +248,13 @@ test('studio delivery requires importing a packaged Blender GLB and revising the
   const hints = constructionFeedback([packaged], boss, ['chat_asset_import_engine_manifest', 'application_visual_observe']);
   assert.deepEqual(hints.toolHints, ['chat_asset_import_engine_manifest', 'application_visual_observe']);
 });
+
+
+test('creative feedback cannot recommend repairs from unbound observations', () => {
+  for (const identity of [{ workspaceRevision: 4 }, { sceneDigest: 'a'.repeat(64) }, { workspaceRevision: -1, sceneDigest: 'a'.repeat(64) }]) {
+    const result = creativeRealityFeedback([{ kind: 'tool', name: 'application_visual_observe', status: 'ok', output: { ...identity, visual: { defects: [{ kind: 'weak_silhouette' }] } } }]);
+    assert.equal(result.next, 'reobserve_changed_asset');
+    assert.equal(result.visualQuality, 'not_run');
+    assert.equal(result.reason, 'SCENE_CHANGED_OR_UNBOUND');
+  }
+});
