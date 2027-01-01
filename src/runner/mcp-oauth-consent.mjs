@@ -60,6 +60,9 @@ Ingen terminalexekvering eller skrivåtkomst.</p>
 <label>Projekt-ID
 <input name="projectId" required pattern="[a-f0-9]{32}">
 </label>
+<p><label><input type="checkbox" name="computerObserve" value="yes">
+Tillåt även mätning av CPU, minne, disk och antal jobb med en fast systemkontroll
+i projektets redan aktiva Linux-miljö. Inga egna kommandon. En sovande miljö startas inte.</label></p>
 <button name="decision" value="approve">Godkänn</button>
 <button name="decision" value="deny" formnovalidate>Neka</button>
 </form>
@@ -111,9 +114,10 @@ Ingen terminalexekvering eller skrivåtkomst.</p>
         request, handle, { scope: ['mcp:read'] }
       );
 
+      const computerObserve = form.get('computerObserve') === 'yes';
       const grant = await access.project.mintDelegatedAgentGrant({
         projectId,
-        scopes: ['workspace.read', 'mission.read'],
+        scopes: ['workspace.read', 'mission.read', ...(computerObserve ? ['computer.observe'] : [])],
         budgetUsd: 0.01,
         ttlMs: 7200000,
         maxDelegationDepth: 1
@@ -132,6 +136,7 @@ Ingen terminalexekvering eller skrivåtkomst.</p>
         scope: ['mcp:read'],
         props: {
           projectId,
+          computerObserve,
           grantToken: grant.token
         }
         }));

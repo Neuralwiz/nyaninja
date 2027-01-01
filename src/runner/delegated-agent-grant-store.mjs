@@ -11,7 +11,7 @@ const MAX_TTL_MS = 2 * 60 * 60 * 1000;
 const DEFAULT_BUDGET_USD = 0.25;
 const MAX_BUDGET_USD = 1;
 export const DELEGATED_AGENT_SCOPES = Object.freeze([
-  'chat', 'mission.read', 'credits.read', 'github.read', 'workspace.read'
+  'chat', 'mission.read', 'credits.read', 'github.read', 'workspace.read', 'computer.observe'
 ]);
 
 /** Chat tools a delegated grant may see. Write, terminal and writeback stay owner-only. */

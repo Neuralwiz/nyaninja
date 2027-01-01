@@ -169,7 +169,7 @@ export function createOAuthMcpHandler({ dispatch }) {
 
       if (Array.isArray(payload?.result?.tools)) {
         payload.result.tools =
-          filterOAuthMcpTools(payload.result.tools).map(describeBoundRead);
+          filterOAuthMcpTools(payload.result.tools, auth).map(describeBoundRead);
       }
 
       return json(payload);

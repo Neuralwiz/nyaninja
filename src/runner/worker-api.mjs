@@ -328,6 +328,13 @@ async function handleDelegatedMcp(request, env) {
         { name: 'nyaninja.chat', description: 'Run one bounded NyaNinja Mission turn on the existing Operator runtime.', inputSchema: { type: 'object', required: ['projectId', 'missionId', 'message', 'clientMessageId'] } },
         { name: 'nyaninja.replay', description: 'Read durable Mission replay and outcome verification.', inputSchema: { type: 'object', required: ['projectId', 'missionId'] } },
         { name: 'nyaninja.credits', description: 'Read remaining delegated grant budget or owner credits.', inputSchema: { type: 'object', required: ['projectId'] } },
+        {
+          name: 'nyaninja.computer.observe',
+          description: 'Read capacity of the running project Linux container. Does not start or restore it. Requires computer.observe permission.',
+          annotations: { readOnlyHint: true },
+          inputSchema: { type: 'object', required: ['projectId'], additionalProperties: false,
+            properties: { projectId: { type: 'string', pattern: '^[a-f0-9]{32}$' } } }
+        },
         { name: 'nyaninja.workspace.list', description: 'List project workspace files.', inputSchema: { type: 'object', required: ['projectId'] } },
         {
           name: 'nyaninja.workspace.read',
@@ -405,6 +412,25 @@ async function handleDelegatedMcp(request, env) {
         method: 'GET', headers
       }), env);
       return rpc({ content: [{ type: 'text', text: await credits.text() }] });
+    }
+    if (name === 'nyaninja.computer.observe') {
+      if (typeof args.projectId !== 'string' || !/^[a-f0-9]{32}$/.test(args.projectId) ||
+          Object.keys(args).some(key => key !== 'projectId')) {
+        return rpc(null, { code: -32602, message: 'INVALID_ARGUMENTS' });
+      }
+      const access = await authorizeProjectOrGrant(request, args.projectId, env, 'computer.observe');
+      if (access.response) return rpc(null, { code: -32001, message: 'COMPUTER_OBSERVE_DENIED' });
+      try {
+        const namespace = await access.project.getProjectExecutionNamespaceId({ projectId: args.projectId });
+        if (typeof namespace !== 'string' || !/^exec-[a-f0-9]{64}$/.test(namespace)) {
+          return rpc(null, { code: -32002, message: 'COMPUTER_NAMESPACE_UNAVAILABLE' });
+        }
+        const agent = env.NYANINJA_EXECUTION.getByName(namespace);
+        const observation = await agent.readRunningComputerCapacity();
+        return rpc({ content: [{ type: 'text', text: JSON.stringify(observation) }] });
+      } catch {
+        return rpc(null, { code: -32002, message: 'COMPUTER_OBSERVATION_UNAVAILABLE' });
+      }
     }
     if (name === 'nyaninja.workspace.list') {
       const listed = await handleRepairControlRequest(new Request(

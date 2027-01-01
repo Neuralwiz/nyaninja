@@ -175,3 +175,17 @@ test('OAuth discovery advertises bound read tools without requiring project IDs'
   assert.match(uuid, new RegExp(list[1].inputSchema.properties.missionId.pattern));
   assert.ok(!JSON.stringify(list).includes(grantToken));
 });
+
+test('Computer observation requires explicit consent on top of read scope', async () => {
+  const { calls, invoke, ctx } = fixture();
+  for (const computerObserve of [undefined, false, 'true', 1]) {
+    const response = await invoke('nyaninja.computer.observe', {}, {}, {
+      ...ctx, props: { ...ctx.props, computerObserve }
+    });
+    assert.ok((await response.json()).error);
+  }
+  assert.equal(calls.length, 0);
+  ctx.props.computerObserve = true;
+  await invoke('nyaninja.computer.observe', {}, {}, ctx);
+  assert.deepEqual(calls[0].body.params.arguments, { projectId });
+});

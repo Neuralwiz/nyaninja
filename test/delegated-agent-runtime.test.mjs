@@ -438,3 +438,33 @@ test('OAuth binds real workspace reads and marks revoked reads as MCP errors', a
   }
   assert.equal(calls.length, 1);
 });
+
+test('Computer telemetry uses a distinct revocable grant and server-owned namespace', async () => {
+  const { env, store } = runtimeEnv();
+  delete env.XAI_API_KEY;
+  const samples = [];
+  env.NYANINJA_EXECUTION = {
+    getByName(id) {
+      samples.push(id);
+      return { readRunningComputerCapacity: async () => ({ status: 'stopped', observedAtMs: 42 }) };
+    }
+  };
+  const mint = scope => store.mint({ projectId, scopes: [scope], budgetUsd: 0.01, ttlMs: 60_000 });
+  const call = async (grant, extra = {}) => (await handleRepairControlRequest(
+    new Request('https://repair.example/mcp', { method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-nyaninja-agent-grant': grant.token },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+        params: { name: 'nyaninja.computer.observe', arguments: { projectId, ...extra } } })
+    }), env)).json();
+  assert.ok((await call(mint('mission.read'))).error);
+  assert.ok((await call(mint('workspace.read'))).error);
+  const grant = mint('computer.observe');
+  assert.ok((await call(grant, { command: 'pwd' })).error);
+  assert.ok((await call(grant, { namespace: executionNamespaceId })).error);
+  assert.equal(samples.length, 0);
+  const result = await call(grant);
+  assert.equal(JSON.parse(result.result.content[0].text).status, 'stopped');
+  store.revoke({ projectId, grantId: grant.grantId });
+  assert.ok((await call(grant)).error);
+  assert.deepEqual(samples, [executionNamespaceId]);
+});

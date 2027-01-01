@@ -1,3 +1,4 @@
+import { createCapacityReader } from './computer-capacity-read.mjs';
 import { buildSecretScrubList, scrubSecretValues } from "../core/secret-redaction.mjs";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { canonicalJson } from "../core/journal.mjs";
@@ -486,6 +487,12 @@ export class NyaNinjaExecutionAgent extends Agent {
     } catch {
       return deriveAdaptiveShellBudget({ telemetry: null, planMaxParallelism });
     }
+  }
+
+  #readCapacity = createCapacityReader(() => this.ctx.container);
+
+  async readRunningComputerCapacity() {
+    return this.#readCapacity();
   }
 
   /** Live resource view used by Mission scheduling; measurements come from this project's Linux cgroup. */
