@@ -10,9 +10,15 @@ export async function executeReadOnlyTerminalBatch({
       !Number.isInteger(maxParallelism) || maxParallelism < 1 || maxParallelism > MAX_TERMINAL_BATCH_PARALLELISM) {
     throw new Error('TERMINAL_BATCH_EXECUTOR_INPUT_INVALID');
   }
+  const batchStartedAt = performance.now();
+  let activeCommands = 0;
+  let peakConcurrency = 0;
   const results = new Array(commands.length);
   let nextIndex = 0;
   const runOne = async item => {
+    const startedAt = performance.now();
+    activeCommands++;
+    peakConcurrency = Math.max(peakConcurrency, activeCommands);
     let process = null;
     try {
       if (signal?.aborted) throw new Error('MISSION_RUN_FENCE_REJECTED');
@@ -39,6 +45,7 @@ export async function executeReadOnlyTerminalBatch({
       return {
         id: item.id, command: item.command, cwd: item.cwd,
         exitCode, success: exitCode === 0,
+        durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
         stdout: redactTerminalOutput(terminalText(stdoutCaptured)), stderr: redactTerminalOutput(terminalText(stderrCaptured)),
         outputTruncated: stdoutCaptured.truncated || stderrCaptured.truncated,
         ...(exitCode === 124 ? { timedOut: true } : {})
@@ -52,8 +59,11 @@ export async function executeReadOnlyTerminalBatch({
       return {
         id: item.id, command: item.command, cwd: item.cwd,
         exitCode: null, success: false,
+        durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
         errorCode: /^[A-Z0-9_:-]{1,120}$/.test(code) ? code : 'TERMINAL_BATCH_COMMAND_FAILED'
       };
+    } finally {
+      activeCommands--;
     }
   };
   const worker = async () => {
@@ -69,6 +79,18 @@ export async function executeReadOnlyTerminalBatch({
     successfulCount: results.filter(item => item.success).length,
     failedCount: results.filter(item => !item.success).length,
     commandCount: results.length,
+    telemetry: {
+      wallTimeMs: Math.max(0, Math.round(performance.now() - batchStartedAt)),
+      peakConcurrency,
+      configuredParallelism: maxParallelism,
+      totalCommandDurationMs: results.reduce(
+        (sum, item) => sum + item.durationMs, 0
+      ),
+      timedOutCount: results.filter(item => item.timedOut === true).length,
+      truncatedOutputCount: results.filter(
+        item => item.outputTruncated === true
+      ).length
+    },
     commands: results
   };
 }
