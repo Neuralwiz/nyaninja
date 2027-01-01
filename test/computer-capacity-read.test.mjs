@@ -42,3 +42,22 @@ test('Bad, stale, future, inconsistent and interrupted probes never produce capa
   container.exec = async () => { container.running = false; return result(sample); };
   await assert.rejects(read(), /INVALID/);
 });
+
+test('Replacing a running container isolates pending probes and rejects old evidence', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const old = { running: true, exec: async () => { await gate; return result(sample); } };
+  let calls = 0;
+  const replacement = { running: true, exec: async () => { calls++; return result({ ...sample, cpuSlots: 8 }); } };
+  let current = old;
+  const read = createCapacityReader(() => current, now);
+  const stale = assert.rejects(read(), /INVALID/);
+  current = replacement;
+  try {
+    const fresh = await Promise.all([read(), read()]);
+    assert.equal(calls, 1);
+    assert.equal(fresh[0].cpuSlots, 8);
+    assert.equal(fresh[1].cpuSlots, 8);
+  } finally { release(); }
+  await stale;
+});
