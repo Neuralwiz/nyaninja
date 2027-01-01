@@ -1,3 +1,4 @@
+import { createOAuthMcpHandler } from '../src/runner/mcp-oauth-handler.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handleRepairControlRequest } from '../src/runner/worker-api.mjs';
@@ -407,4 +408,33 @@ test('MCP continuation cannot bypass durable owner authorization', async () => {
   const payload = JSON.parse(result.result.content[0].text);
   assert.equal(payload.error, 'MISSION_CONTINUATION_NOT_AUTHORIZED');
   assert.equal(executions, 0);
+});
+
+test('OAuth binds real workspace reads and marks revoked reads as MCP errors', async () => {
+  const { env, store, token, calls } = workspaceMcpFixture(['workspace.read', 'mission.read']);
+  delete env.XAI_API_KEY;
+  const handler = createOAuthMcpHandler({ dispatch: handleRepairControlRequest });
+  const ctx = { auth: { scope: ['mcp:read'] }, props: { projectId, grantToken: token.token } };
+  async function call(name, args) {
+    const response = await handler.fetch(new Request('https://repair.example/mcp/oauth', {
+      method: 'POST',
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+        params: { name: 'nyaninja.' + name, arguments: args } })
+    }), env, ctx);
+    return (await response.json()).result;
+  }
+  const read = await call('workspace.read', { path: 'src/main.js' });
+  assert.equal(read.isError, false);
+  assert.equal(JSON.parse(read.content[0].text).file.content, 'export const verified = true;');
+  store.revoke({ projectId, grantId: token.grantId });
+  const missionId = '11111111-2222-4333-8444-555555555555';
+  for (const [name, args] of [
+    ['workspace.list', {}], ['workspace.read', { path: 'src/main.js' }],
+    ['mirror', { missionId }], ['replay', { missionId }]
+  ]) {
+    const denied = await call(name, args);
+    assert.equal(denied.isError, true, name);
+    assert.doesNotMatch(JSON.stringify(denied), /export const verified/);
+  }
+  assert.equal(calls.length, 1);
 });

@@ -13,6 +13,32 @@ function json(body, status = 200) {
   });
 }
 
+// Studio uses UUIDs. Keep accepting the original compact Mission IDs.
+const missionIdPattern = '^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$';
+const missionIdFormat = new RegExp(missionIdPattern);
+
+function describeBoundRead(tool) {
+  const schema = tool.inputSchema;
+  const properties = {
+    ...schema.properties,
+    projectId: {
+      type: 'string', pattern: '^[a-f0-9]{32}$',
+      description: 'Omit to use the project approved during OAuth.'
+    }
+  };
+  if (schema.required.includes('missionId')) {
+    properties.missionId = { type: 'string', pattern: missionIdPattern };
+  }
+  return {
+    ...tool,
+    annotations: { ...tool.annotations, readOnlyHint: true },
+    inputSchema: {
+      ...schema, properties,
+      required: schema.required.filter(key => key !== 'projectId')
+    }
+  };
+}
+
 export function createOAuthMcpHandler({ dispatch }) {
   if (typeof dispatch !== 'function') {
     throw new Error('MCP_DISPATCH_REQUIRED');
@@ -86,23 +112,29 @@ export function createOAuthMcpHandler({ dispatch }) {
 
       if (body.method === 'tools/call') {
         const tool = body.params?.name;
-        const args = body.params?.arguments;
+        const supplied = body.params?.arguments;
+        if (supplied !== undefined &&
+            (!supplied || typeof supplied !== 'object' || Array.isArray(supplied))) {
+          return deny('MCP_INVALID_ARGUMENTS');
+        }
+        // Explicit mismatches must still be rejected by the policy.
+        const args = { projectId: auth.props.projectId, ...supplied };
 
         if (['nyaninja.replay', 'nyaninja.mirror'].includes(tool) &&
             (typeof args?.missionId !== 'string' ||
-             !/^[a-f0-9]{32}$/.test(args.missionId))) {
+             !missionIdFormat.test(args.missionId))) {
           return deny('MCP_MISSION_ID_INVALID');
         }
 
         const decision = authorizeOAuthMcpCall({
           auth,
-          tool: body.params?.name,
-          args: body.params?.arguments
+          tool, args
         });
 
         if (!decision.authorized) {
           return deny(decision.reason);
         }
+        body.params.arguments = args;
       } else if (![
         'initialize',
         'notifications/initialized',
@@ -137,7 +169,7 @@ export function createOAuthMcpHandler({ dispatch }) {
 
       if (Array.isArray(payload?.result?.tools)) {
         payload.result.tools =
-          filterOAuthMcpTools(payload.result.tools);
+          filterOAuthMcpTools(payload.result.tools).map(describeBoundRead);
       }
 
       return json(payload);
