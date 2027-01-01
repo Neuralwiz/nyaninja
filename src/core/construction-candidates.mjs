@@ -147,11 +147,15 @@ export function selectCandidate(experiment, rows) {
     { metric: experiment.objective.metric, direction: experiment.objective.direction },
     ...(experiment.tieBreakers ?? [])
   ];
-  return rows.filter(row => row.feasible).sort((left, right) => {
+  // A declared ranking metric is part of the comparison contract.
+  // Never silently skip missing evidence or commit an order-dependent winner.
+  const feasible = rows.filter(row => row.feasible);
+  if (feasible.some(row => ranked.some(rule => !Number.isFinite(row.metrics?.[rule.metric])))) return null;
+  return feasible.sort((left, right) => {
     for (const rule of ranked) {
       const leftValue = left.metrics[rule.metric];
       const rightValue = right.metrics[rule.metric];
-      if (!Number.isFinite(leftValue) || !Number.isFinite(rightValue) || leftValue === rightValue) continue;
+      if (leftValue === rightValue) continue;
       return (rule.direction === 'minimize' ? 1 : -1) * (leftValue - rightValue);
     }
     return 0;
