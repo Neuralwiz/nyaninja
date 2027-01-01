@@ -466,6 +466,15 @@ function decidePartOperation({
     methodId: changed ? deciding.record.methodId : null,
     applicability,
     performanceComparison: performance,
+    performanceExperiment: performance?.status === 'experiment_required' ? Object.freeze({
+      status: 'not_run',
+      reason: performance.reason,
+      environmentDigest,
+      situation,
+      alternatives: Object.freeze(peers.map(item => Object.freeze({ identity: item.record.identity, evidenceDigest: item.record.evidenceDigest, operation: item.operation }))),
+      requiresIndependentVerification: true,
+      grantsPermission: false
+    }) : null,
     reusedMethod: changed ? publicReusedMethod(deciding.record, deciding.verdict) : null
   });
 }
@@ -510,6 +519,7 @@ export function selectGeometryAlgorithms({
       methodId: decision.methodId,
       applicability: decision.applicability,
       performanceComparison: decision.performanceComparison,
+      performanceExperiment: decision.performanceExperiment,
       reusedMethod: decision.reusedMethod,
       situation
     });
