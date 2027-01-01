@@ -194,3 +194,26 @@ test('research lifecycle transitions stay unavailable without a trusted approval
     next: 'approved', approvalReceiptSha256: 'b'.repeat(64), reason: 'Untrusted test request.' }),
   /RESEARCH_APPROVAL_VERIFIER_UNAVAILABLE/);
 });
+
+test('plan-bound decision value retains plan identity and never grants execution authority', async () => {
+  const { selectPlanBoundActiveResearchExperiment, evaluatePlanBoundResearchDecisionValue,
+    verifyPlanBoundResearchDecisionValue } = await import('../src/reality/active-experiment-selection.mjs');
+  const plan = planAutonomousResearch(packet);
+  const ids = plan.hypotheses.map(row => row.id);
+  const prior = ids.map(hypothesisId => ({ hypothesisId, probability: 0.5 }));
+  const candidate = plan.experimentPlan.ranked.find(row => row.id === 'matched-offline-sim');
+  const experiments = [{ id: candidate.id, costUnits: candidate.costUnits,
+    discriminates: candidate.discriminates,
+    outcomes: ids.map((_, i) => ({ id: 'outcome_' + i,
+      likelihoods: ids.map((hypothesisId, j) => ({ hypothesisId, probability: i === j ? 1 : 0 })) })) }];
+  const receipt = selectPlanBoundActiveResearchExperiment({ plan, prior, experiments, maxCostUnits: 5 });
+  const actions = ids.map((_, i) => ({ id: 'action_' + i,
+    utilities: Object.fromEntries(ids.map((id,j) => [id, i === j ? 1 : 0])) }));
+  const result = evaluatePlanBoundResearchDecisionValue({ plan, receipt, actions });
+  assert.equal(result.decision.selectedExperimentId, candidate.id);
+  assert.equal(result.changesAuthorized, false);
+  assert.equal(verifyPlanBoundResearchDecisionValue(JSON.parse(JSON.stringify(result)), plan, receipt), true);
+  assert.equal(verifyPlanBoundResearchDecisionValue({ ...result, changesAuthorized: true }, plan, receipt), false);
+  const changedPlan = planAutonomousResearch({ ...packet, budget: { maxExperiments: 1, maxCostUnits: 1 } });
+  assert.equal(verifyPlanBoundResearchDecisionValue(result, changedPlan, receipt), false);
+});
