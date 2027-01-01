@@ -27,6 +27,11 @@ export function latestBuildLedger(receipts) {
     closingRetest: receipt?.closingRetest === true };
 }
 
+function unavailableGodotRuntime(attempt) {
+  return attempt.failed && attempt.receipt.output?.engine === 'godot' &&
+    ['GODOT_CONFORMANCE_RECEIPT_MISSING', 'GODOT_PRODUCTION_BOUNDARIES_UNAVAILABLE'].includes(attempt.reason);
+}
+
 /** Latest build attempt, including failures and explicit blocks; a failed build is not "never built". */
 function latestBuildAttempt(receipts) {
   const rows = Array.isArray(receipts) ? receipts : [];
@@ -61,6 +66,10 @@ export function createGameFinishGuard({ goal, buildsRemaining }) {
     const remaining = typeof buildsRemaining === 'function' ? buildsRemaining() : 0;
     if (rows.slice(latest.index + 1).some(row => row?.status === 'unknown' && projectMutation(row))) return null;
     const wroteAnything = rows.some(row => row?.name !== 'game_register_requirements' && projectMutation(row));
+    if (unavailableGodotRuntime(attempt)) {
+      return { reason: 'GAME_RUNTIME_UNAVAILABLE', blocked: true,
+        message: 'Godot-exporten är blockerad (' + attempt.reason + '). Spelbarheten är inte verifierad. En ändring i spelkoden löser inte det här miljöfelet.' };
+    }
     if (!wroteAnything) return null;
     if (remaining <= 0) return null;
     if (attempt.failed) {
@@ -178,6 +187,7 @@ export function needsClosingRetest(receipts, goal) {
   // An ambiguous write invalidates prior evidence, but must not trigger more work by itself.
   const subsequent = rows.slice(attempt.index + 1);
   if (subsequent.some(row => row?.status === 'unknown' && projectMutation(row))) return false;
+  if (unavailableGodotRuntime(attempt)) return false;
   if (attempt.failed) return subsequent.some(projectMutation);
   const latest = latestBuildLedger(rows);
   return latest.index < 0 || latest.changedAfter;

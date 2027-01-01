@@ -224,6 +224,7 @@ import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
 import { createMissionAgentMessageTool } from '../core/mission-agent-team.mjs';
 import {
   computeAssetInventoryDigest,
+  godotBuildInputs,
   loadProjectBinaryAssetsForExecution,
   MAX_PROJECT_BINARY_ASSET_IMPORT_BYTES,
   projectBinaryAssetInputDigest
@@ -3025,28 +3026,40 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           requirementContract: gameRequirementContract,
           candidates: []
         });
+        if (projectEngine.engine === 'unknown' && snapshot.files.some(file => file?.path?.endsWith('/project.godot')) &&
+            !snapshot.files.some(file => /(?:^|\/)(?:package\.json|index\.html)$/.test(file?.path))) {
+          return { schema: 'nyaninja/project-build-result/v1', mode: 'engine_adapter', engine: 'godot',
+            workspaceRevision: snapshot.revision, status: 'blocked', reason: 'GODOT_PROJECT_ROOT_REQUIRED',
+            buildCommandStatus: 'not_run', artifactStatus: 'not_captured', browserStatus: 'not_run', gameplayStatus: 'not_run',
+            note: 'Use project.godot and export_presets.cfg at /workspace root. Preserve relative scene and resource paths. Do not retry npm.' };
+        }
         if (projectEngine.engine === 'godot') {
           const sourceRevision = godotSourceRevision(snapshot);
+          const { assets: godotAssets, digest: binaryAssetDigest } = projectEngine.exportPresets
+            ? await godotBuildInputs(projectCoordinator, env.GAME_ASSETS, requestedProjectId, snapshot.files, projectAssetScope)
+            : { assets: [], digest: null };
+          emit({ type: 'workspace.binary_assets_ready', count: godotAssets.length, digest: binaryAssetDigest,
+            totalBytes: godotAssets.reduce((sum, asset) => sum + Buffer.byteLength(asset.contentBase64, 'base64'), 0), purpose: 'project_build' });
           let runtimeOrigin = null;
           try { runtimeOrigin = requestUrl ? new URL(requestUrl).origin : null; } catch { runtimeOrigin = null; }
           const godotBuild = await runGodotProductionBuild({
-            files: snapshot.files,
+            files: snapshot.files, binaryAssetDigest, signal,
             workspaceRevision: snapshot.revision,
             requirementContract: gameRequirementContract,
             projectId: requestedProjectId,
             sourceRevision,
             buildAttemptId: godotBuildAttemptId({
-              missionId, projectId: requestedProjectId, sourceRevision, workspaceRevision: snapshot.revision
+              missionId, projectId: requestedProjectId, sourceRevision, binaryAssetDigest, workspaceRevision: snapshot.revision
             }),
             executeProbe: executionAgent
-              ? input => executionAgent.executeTerminal(input, snapshot, [], currentMissionRunFence())
+              ? input => executionAgent.executeTerminal(input, snapshot, godotAssets, currentMissionRunFence())
               : null,
             pipelineBoundaries: {
               // Existing production sources only. No conformance receipt store,
               // Godot publisher or export reader is connected yet, so those
               // stay absent and the pipeline remains fail-closed.
               candidates: [],
-              runtimeOrigin,
+              runtimeOrigin, ownerGoal: gameGoal,
               executeBrowser: executionAgent
                 ? code => executionAgent.executeBrowserScoped({ missionFence: currentMissionRunFence(), code })
                 : null,
@@ -3057,7 +3070,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
                     cwd: '/workspace',
                     timeoutSeconds: Math.max(1, Math.min(300, Math.ceil((timeoutMs ?? 180_000) / 1000))),
                     session: false
-                  }, snapshot, [], currentMissionRunFence());
+                  }, snapshot, godotAssets, currentMissionRunFence());
                   return {
                     status: result?.exitCode === 0 ? 'completed' : 'failed',
                     exitCode: result?.exitCode ?? 1,
@@ -7207,7 +7220,16 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         // Storage confirmation is not a visual quality assessment.
         return { receiptId: row.id, answer: 'Bilden är skapad och sparad i projektet.' };
       } : null,
-    finishGuard: resourcePlan.promptScope === 'simple' && !isModelDeliveryRequest(policyMessage) && !isCreativeRevisionRequest(policyMessage) ? null : async (rows, context) => {
+    finishGuard: resourcePlan.promptScope === 'simple' && !isModelDeliveryRequest(policyMessage) && !isCreativeRevisionRequest(policyMessage) && !isGameWorkIntent(gameGoal) ? null : async (rows, context) => {
+      // A boss or animation is often one part of a game. Give a pending
+      // game build its turn before asking for a standalone model delivery.
+      const gameTurn = !engineering && !productTurn && isGameWorkIntent(gameGoal);
+      if (gameTurn && executionAgent && projectCoordinator) {
+        const pending = createProjectFinishGuard({
+          goal: gameGoal, buildsRemaining: () => Math.max(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts)
+        })(rows, context);
+        if (pending) return pending;
+      }
       const constructionGuard = constructionFinishGuard(rows, { goal: ownerGoal || policyMessage, available: Boolean(registry.get('chat_asset_compile_graph') || registry.get('application_invoke')), implementationId: PREVIEW_IMPLEMENTATION_ID, workspaceRevision: context?.workspaceRevision ?? null, missionId });
       if (constructionGuard) return constructionGuard;
       const sourceGuard = sourceInvestigationFinishGuard(rows);
@@ -7230,7 +7252,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           return requirementProofFinishGuard(null);
         }
       }
-      if (executionAgent && projectCoordinator) {
+      if (!gameTurn && executionAgent && projectCoordinator) {
         return createProjectFinishGuard({
           goal: gameGoal,
           buildsRemaining: () => Math.max(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts)

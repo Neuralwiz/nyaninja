@@ -33,12 +33,16 @@ const GODOT_TOOLCHAIN_PROBE_SCRIPT = [
   'observation.update({"executable":binary,"version":text,"binarySha256":digest(binary)})',
   'if not templates:',
   ' observation["reason"]="GODOT_EXPORT_TEMPLATES_MISSING"; print(json.dumps(observation)); raise SystemExit(3)',
-  'template_root=templates[0]',
+  'if version.returncode or not text:',
+  ' observation["reason"]="GODOT_VERSION_PROBE_FAILED"; print(json.dumps(observation)); raise SystemExit(4)',
   'marker=None',
-  'for dirpath, _, files in os.walk(template_root):',
-  ' for name in files:',
-  '  if name.endswith(".zip") or name in ("web_release.zip","web_debug.zip","version.txt"):',
-  '   marker=os.path.join(dirpath,name); break',
+  'for root in templates:',
+  ' for directory in [root]+[os.path.join(root,n) for n in sorted(os.listdir(root)) if n.endswith(".stable")]:',
+  '  candidate=os.path.join(directory,"web_nothreads_release.zip")',
+  '  version_file=os.path.join(directory,"version.txt")',
+  '  if not os.path.isfile(candidate) or not os.path.isfile(version_file): continue',
+  '  with open(version_file) as f: tag=f.read(128).strip()',
+  '  if tag.endswith(".stable") and (text==tag or text.startswith(tag+".")): marker=candidate; break',
   ' if marker: break',
   'if not marker:',
   ' observation["reason"]="GODOT_EXPORT_TEMPLATES_MISSING"; print(json.dumps(observation)); raise SystemExit(3)',
@@ -100,13 +104,14 @@ export function godotBuildAttemptId({
   missionId = null,
   projectId = null,
   sourceRevision = null,
-  workspaceRevision = null
+  workspaceRevision = null, binaryAssetDigest = null
 } = {}) {
   const digest = sha256([
     typeof missionId === 'string' ? missionId : '',
     typeof projectId === 'string' ? projectId : '',
     typeof sourceRevision === 'string' ? sourceRevision : '',
-    workspaceRevision == null ? '' : String(workspaceRevision)
+    workspaceRevision == null ? '' : String(workspaceRevision),
+    ...(binaryAssetDigest ? [binaryAssetDigest] : [])
   ].join(':')).slice(0, 24);
   return 'godot-build/' + digest;
 }
@@ -142,6 +147,8 @@ function missingBoundaries(boundaries) {
  */
 export async function runGodotProductionBuild({
   files,
+  binaryAssetDigest = null,
+  signal = null,
   workspaceRevision = null,
   requirementContract = null,
   executeProbe = null,
@@ -155,6 +162,7 @@ export async function runGodotProductionBuild({
   const observationBase = {
     schema: 'nyaninja/godot-production-readiness/v1',
     engine: 'godot',
+    binaryAssetDigest,
     exportStatus: 'not_run',
     publicationStatus: 'not_run',
     runtimeStatus: 'not_run',
@@ -205,7 +213,8 @@ export async function runGodotProductionBuild({
     version: observation?.version ?? null
   });
 
-  if (!observation || observation.status !== 'observed' ||
+  if (probeResult?.exitCode !== 0 || probeResult?.timedOut === true || probeResult?.logTruncated === true ||
+      !observation || observation.status !== 'observed' ||
       !SAFE_EXEC.test(observation.executable ?? '') ||
       !SHA256.test(observation.binarySha256 ?? '') ||
       !SHA256.test(observation.exportTemplateSha256 ?? '')) {
@@ -282,7 +291,9 @@ export async function runGodotProductionBuild({
   const pipeline = await runGodotWebPipeline({
     exportInput: {
       files,
-      workspaceDigest: workspaceDigestFromFiles(files),
+      workspaceDigest: binaryAssetDigest
+        ? sha256(JSON.stringify([workspaceDigestFromFiles(files), binaryAssetDigest]))
+        : workspaceDigestFromFiles(files),
       toolchain,
       runtimeSelection,
       projectId,
@@ -295,6 +306,7 @@ export async function runGodotProductionBuild({
     resolveArtifactUrl: pipelineBoundaries.resolveArtifactUrl,
     executeBrowser: pipelineBoundaries.executeBrowser,
     runtimeOrigin: pipelineBoundaries.runtimeOrigin,
+    signal,
     claims: pipelineBoundaries.claims,
     ownerGoal: pipelineBoundaries.ownerGoal,
     requirementContract,
