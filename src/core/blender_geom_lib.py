@@ -4116,9 +4116,12 @@ def refine_local(obj, tolerance, max_vertices, max_regions=4, center=None, radiu
     if original.shape_keys:
         raise ValueError("BLENDER_REGION_SHAPE_KEYS_UNSUPPORTED")
     original_name = original.name
+    projection = projection_source_status(obj)
+    field = sdf_source_field(obj)[1] if projection["applicable"] else None
     obj.data = original.copy()
     try:
-        report = _refine_local_candidate(obj, tolerance, max_vertices, max_regions, center, radius)
+        report = _refine_local_candidate(obj, tolerance, max_vertices, max_regions, center, radius, field=field)
+        report["projectionSource"] = projection
     except BaseException:
         candidate = obj.data
         obj.data = original
@@ -4136,7 +4139,7 @@ def refine_local(obj, tolerance, max_vertices, max_regions=4, center=None, radiu
     return report
 
 
-def _refine_local_candidate(obj, tolerance, max_vertices, max_regions=4, center=None, radius=None):
+def _refine_local_candidate(obj, tolerance, max_vertices, max_regions=4, center=None, radius=None, field=None):
     """Subdivide only regions whose edges are longer than the requested tolerance."""
     if np is None:
         raise ValueError("BLENDER_NUMPY_REQUIRED")
@@ -4199,7 +4202,7 @@ def _refine_local_candidate(obj, tolerance, max_vertices, max_regions=4, center=
             budget_reached = True
             continue
         backup = obj.data.copy()
-        result = refine_region(obj, region["center"], region["radius"], 1, scope_center=center if scoped else None, scope_radius=radius if scoped else None)
+        result = refine_region(obj, region["center"], region["radius"], 1, scope_center=center if scoped else None, scope_radius=radius if scoped else None, field=field)
         if len(obj.data.vertices) > max_vertices:
             refined_mesh = obj.data
             obj.data = backup
@@ -4207,7 +4210,7 @@ def _refine_local_candidate(obj, tolerance, max_vertices, max_regions=4, center=
             budget_reached = True
             continue
         bpy.data.meshes.remove(backup)
-        refined.append({**region, "refinedEdges": result["refinedEdges"], "verticesAfter": result["verticesAfter"]})
+        refined.append({**region, "refinedEdges": result["refinedEdges"], "verticesAfter": result["verticesAfter"], "projectedVertices": result.get("projectedVertices", 0)})
     vertices_after = len(obj.data.vertices)
     faces_after = len(obj.data.polygons)
     _, after_world, _, _ = _world_mesh_arrays(obj)
@@ -4249,7 +4252,42 @@ def _refine_local_candidate(obj, tolerance, max_vertices, max_regions=4, center=
     return report
 
 
-def refine_region(obj, center, radius, cuts=1, scope_center=None, scope_radius=None):
+def _project_new_region_vertices(obj, fresh, field, center, radius, scope_center, scope_radius):
+    """Project new vertices only, accepting finite, locally improving placements."""
+    if not fresh:
+        return 0
+    matrix = obj.matrix_world.copy()
+    inverse = matrix.inverted()
+    points = np.asarray([tuple(matrix @ v.co) for v in fresh], dtype=float)
+    eps = max(1e-6, radius * 1e-4)
+    moved = _project_to_field(field, points, radius * 0.1, eps)
+    before = np.abs(field(points))
+    after = np.abs(field(moved))
+    gradients = _norm(_field_gradient(field, moved, eps))
+    valid = np.isfinite(moved).all(axis=1) & np.isfinite(before) & np.isfinite(after) & np.isfinite(gradients)
+    valid &= (gradients > 1e-6) & (after < before) & (region_weights(moved, center, radius) > 0)
+    if scope_center is not None:
+        valid &= region_weights(moved, scope_center, scope_radius) > 0
+    count = 0
+    for i, vertex in enumerate(fresh):
+        if not valid[i]:
+            continue
+        old = vertex.co.copy()
+        faces = list(vertex.link_faces)
+        normals = [face.normal.copy() for face in faces]
+        vertex.co = inverse @ Vector(moved[i])
+        for face in faces:
+            face.normal_update()
+        if any(face.calc_area() <= 1e-12 or face.normal.dot(normal) <= 0 for face, normal in zip(faces, normals)):
+            vertex.co = old
+            for face in faces:
+                face.normal_update()
+        else:
+            count += 1
+    return count
+
+
+def refine_region(obj, center, radius, cuts=1, scope_center=None, scope_radius=None, field=None):
     """Subdivide only edges that lie inside a world region."""
     if np is None:
         raise ValueError("BLENDER_NUMPY_REQUIRED")
@@ -4268,12 +4306,18 @@ def refine_region(obj, center, radius, cuts=1, scope_center=None, scope_radius=N
     if before + len(edges) * cuts * cuts > FIELD_MESH_MAX_VERTICES * 2:
         bm.free()
         raise ValueError("BLENDER_REGION_BUDGET_EXCEEDED")
+    projected_count = 0
     if edges:
+        existing = set(bm.verts)
         bmesh.ops.subdivide_edges(bm, edges=edges, cuts=cuts, use_grid_fill=True)
+        if field is not None:
+            bm.normal_update()
+            fresh = [v for v in bm.verts if v not in existing]
+            projected_count = _project_new_region_vertices(obj, fresh, field, center, radius, scope_center, scope_radius)
         bm.to_mesh(obj.data)
     bm.free()
     obj.data.update()
-    return {"name": obj.name, "verticesBefore": before, "verticesAfter": len(obj.data.vertices), "refinedEdges": len(edges)}
+    return {"name": obj.name, "verticesBefore": before, "verticesAfter": len(obj.data.vertices), "refinedEdges": len(edges), "projectedVertices": projected_count}
 
 
 def shape_region(obj, center, radius, mode, amount=0.0, factor=None, frequency=8.0, octaves=3, seed=0, iterations=2):
