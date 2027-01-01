@@ -107,3 +107,18 @@ test('candidates can be scored by measured coverage and lost features', () => {
   assert.equal(lost['feature:Body:lost'], 1);
   assert.equal(judgeCandidate(scored, lost).feasible, false);
 });
+
+test('incomplete ranking evidence cannot select a winner in either input order', () => {
+  const scored = normalizeConstructionExperiment({
+    candidates: [{ id: 'a', parameters: { r: 1 } }, { id: 'b', parameters: { r: 2 } }],
+    objective: { metric: 'size:Body:z', direction: 'minimize' },
+    tieBreakers: [{ metric: 'cost:Body:vertices', direction: 'minimize' }]
+  });
+  const a = { id: 'a', feasible: true, metrics: { 'size:Body:z': 1, 'cost:Body:vertices': null } };
+  const b = { id: 'b', feasible: true, metrics: { 'size:Body:z': 1, 'cost:Body:vertices': 10 } };
+  assert.equal(selectCandidate(scored, [a, b]), null);
+  assert.equal(selectCandidate(scored, [b, a]), null);
+  a.metrics['cost:Body:vertices'] = 20;
+  assert.equal(selectCandidate(scored, [a, b]).id, 'b');
+  assert.equal(selectCandidate(scored, [b, a]).id, 'b');
+});
