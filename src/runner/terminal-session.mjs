@@ -78,7 +78,9 @@ def alive(meta):
         with open('/proc/%d/stat' % pid) as f: fields = f.read().rsplit(')', 1)[1].strip().split()
         if not fields or fields[0] == 'Z': return False
         expected = meta.get('pidStartTicks')
-        return expected is not None and len(fields) > 19 and fields[19] == expected
+        return (expected is not None and len(fields) > 19 and fields[19] == expected
+                and int(fields[2]) == meta.get('pgid', pid)
+                and int(fields[3]) == meta.get('sid', pid))
     except Exception: return False
 def exit_code(i):
     try:
@@ -155,7 +157,7 @@ if op == 'start':
     log = open(path(i, '.log'), 'xb')
     proc = subprocess.Popen(['bash', '-lc', data['wrapper'], 'nyaninja', data['command'], data.get('cwd') or '', path(i, '.exit')],
                             stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, cwd=os.environ.get('NYANINJA_WORKSPACE', '/workspace'))
-    save(i, {'pid': proc.pid, 'pgid': proc.pid, 'pidStartTicks': process_start_ticks(proc.pid), 'command': data['command'], 'name': data.get('name'), 'startedAt': int(time.time() * 1000), 'port': data.get('port')})
+    save(i, {'pid': proc.pid, 'pgid': proc.pid, 'sid': proc.pid, 'pidStartTicks': process_start_ticks(proc.pid), 'command': data['command'], 'name': data.get('name'), 'startedAt': int(time.time() * 1000), 'port': data.get('port')})
     matched = wait(i, data.get('waitSeconds', 3), data.get('waitFor'), 0)
     result = {'job': describe(i), 'matched': matched, 'log': tail(i, data.get('tailChars', 6000))}
 elif op in ('status', 'logs', 'wait'):
