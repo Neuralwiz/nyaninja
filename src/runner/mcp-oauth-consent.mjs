@@ -105,11 +105,18 @@ button[value="approve"] { background: #ff9a45; color: #171717; border-color: #ff
 <p>Omdirigering: ${escape(details.redirectHost)}</p>
 ${details.redirectIsLoopback ? '<p>Varning: lokal klient.</p>' : ''}
 <p>Behörighet: mcp:read</p>
-<p>Läsåtkomst inom vald omfattning i högst två timmar.
+<p>Läsåtkomst inom vald omfattning. Standardtiden är två timmar.
 Terminalexekvering är en separat, uttrycklig och återkallningsbar behörighet.</p>
 <form method="post">
 <input type="hidden" name="handle" value="${escape(consent.handle)}">
 ${await projectField(request, env, email)}
+<label>Behörighetens längsta giltighetstid
+<select name="duration">
+<option value="2h" selected>2 timmar</option>
+<option value="24h">24 timmar</option>
+<option value="30d">30 dagar</option>
+</select></label>
+<p>Gäller även valda extrabehörigheter. Återkallning eller en avslutad session kan avbryta åtkomsten tidigare.</p>
 <p><label><input type="checkbox" name="computerObserve" value="yes">
 Tillåt även mätning av CPU, minne, disk och antal jobb med en fast systemkontroll
 i respektive projekts redan aktiva Linux-miljö. Inga egna kommandon. En sovande miljö startas inte.</label></p>
@@ -139,6 +146,10 @@ Behörigheten gäller hela den valda omfattningen.</label></p>
         });
       }
 
+      if (form.getAll('duration').length > 1) return reject(400);
+      const duration = form.get('duration') ?? '2h';
+      if (!['2h', '24h', '30d'].includes(duration)) return reject(400);
+      const ttlMs = { '2h': 2, '24h': 24, '30d': 720 }[duration] * 3600000;
       const selection = String(form.get('projectId') ?? '');
       if (selection !== 'manual' && form.get('manualId')) return reject(400);
       let binding, project, projectId;
@@ -168,7 +179,8 @@ Behörigheten gäller hela den valda omfattningen.</label></p>
         projectId,
         scopes: ['workspace.read', 'mission.read', ...(computerObserve ? ['computer.observe'] : []), ...(terminalExecute ? ['terminal.execute'] : [])],
         budgetUsd: 0.01,
-        ttlMs: 7200000,
+        ttlMs,
+        ...(duration === '2h' ? {} : { oauthConsentDuration: duration }),
         maxDelegationDepth: 1
       });
 

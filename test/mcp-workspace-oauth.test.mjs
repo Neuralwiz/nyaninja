@@ -53,7 +53,8 @@ function fixture(account = true) {
     ] } });
     const projectId = body.params.arguments.projectId;
     const grantToken = request.headers.get('x-nyaninja-agent-grant');
-    const scope = body.params.name === 'nyaninja.terminal.execute' ? 'terminal.execute' : 'workspace.read';
+    const scope = body.params.name === 'nyaninja.terminal.execute' ? 'terminal.execute'
+      : body.params.name === 'nyaninja.missions.list' ? 'mission.read' : 'workspace.read';
     const access = child.authorize({ projectId, grantToken, scope });
     assert.equal(access.authorized, true);
     assert.deepEqual(access.grant.scopes, [scope]);
@@ -101,4 +102,33 @@ test('Cookie-bound workspace honors separate terminal consent and session revoca
   assert.equal((await call('nyaninja.terminal.execute', { projectId: first, command: 'pwd' })).result, first);
   owner.revokeSession(session, session.sessionId);
   assert.ok((await call('nyaninja.projects.list')).error);
+});
+
+test('only explicit OAuth durations can exceed two hours and remain revocable', async () => {
+  for (const [duration, hours] of [[null, 2], ['24h', 24], ['30d', 720]]) {
+    const { consent, grants, call } = fixture();
+    assert.equal((await consent(duration ? { duration } : {})).status, 302);
+    const [grant] = grants.list({ projectId: workspaceId });
+    assert.equal(grant.expiresAt - Date.parse(grant.createdAt), hours * 3600000);
+    assert.deepEqual(grant.scopes, ['mission.read', 'workspace.read']);
+    grants.revoke({ projectId: workspaceId, grantId: grant.grantId });
+    assert.ok((await call('nyaninja.projects.list')).error);
+  }
+  const { consent, grants } = fixture();
+  assert.equal((await consent({ duration: 'forever' })).status, 400);
+  const input = { projectId: workspaceId, scopes: ['workspace.read'], ttlMs: 86400000 };
+  assert.throws(() => grants.mint(input), /TTL_INVALID/);
+  assert.throws(() => grants.mint({ ...input, oauthConsentDuration: '30d' }), /TTL_INVALID/);
+  assert.throws(() => grants.mint({ ...input, oauthConsentDuration: '24h', scopes: ['chat'] }), /SCOPE_INVALID/);
+  assert.equal(grants.list({ projectId: workspaceId }).length, 0);
+});
+
+test('Mission discovery requires an explicit member project and only borrows mission.read', async () => {
+  const { owner, session, child, consent, call } = fixture();
+  owner.claim(session, [{ projectId: first, projectKey }]);
+  assert.equal((await consent({})).status, 302);
+  assert.ok((await call('nyaninja.missions.list')).error);
+  assert.ok((await call('nyaninja.missions.list', { projectId: second })).error);
+  assert.equal((await call('nyaninja.missions.list', { projectId: first })).result, first);
+  assert.ok(child.list({ projectId: first })[0].revokedAt);
 });

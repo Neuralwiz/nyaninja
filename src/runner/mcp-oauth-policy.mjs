@@ -1,6 +1,7 @@
 const READ_TOOLS = Object.freeze([
   'nyaninja.workspace.list',
   'nyaninja.workspace.read',
+  'nyaninja.missions.list',
   'nyaninja.replay',
   'nyaninja.mirror'
 ]);

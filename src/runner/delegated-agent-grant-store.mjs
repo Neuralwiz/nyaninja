@@ -70,12 +70,20 @@ export function createDelegatedAgentGrantStore({ storage, now = () => Date.now()
   });
 
   return Object.freeze({
-    mint({ projectId, scopes, budgetUsd = DEFAULT_BUDGET_USD, ttlMs = DEFAULT_TTL_MS, maxDelegationDepth = 1 } = {}) {
+    mint({ projectId, scopes, budgetUsd = DEFAULT_BUDGET_USD, ttlMs = DEFAULT_TTL_MS, maxDelegationDepth = 1, oauthConsentDuration = null } = {}) {
       if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId)) throw new Error('PROJECT_ID_INVALID');
       if (!Number.isFinite(budgetUsd) || budgetUsd <= 0 || budgetUsd > MAX_BUDGET_USD) {
         throw new Error('DELEGATED_AGENT_BUDGET_INVALID');
       }
-      if (!Number.isSafeInteger(ttlMs) || ttlMs < 60_000 || ttlMs > MAX_TTL_MS) {
+      // The public grant endpoint forwards only its fixed fields. Only the OAuth
+      // consent handler supplies a longer duration, limited to its own scopes.
+      const extended = (oauthConsentDuration === '24h' && ttlMs === 86400000) ||
+        (oauthConsentDuration === '30d' && ttlMs === 2592000000);
+      if (extended && (!Array.isArray(scopes) || !scopes.includes('workspace.read') ||
+          scopes.some(scope => !['workspace.read', 'mission.read', 'terminal.execute', 'computer.observe'].includes(scope)))) {
+        throw new Error('DELEGATED_AGENT_SCOPE_INVALID');
+      }
+      if (!Number.isSafeInteger(ttlMs) || ttlMs < 60_000 || (ttlMs > MAX_TTL_MS && !extended)) {
         throw new Error('DELEGATED_AGENT_TTL_INVALID');
       }
       if (maxDelegationDepth !== 1) throw new Error('DELEGATION_DEPTH_EXCEEDED');

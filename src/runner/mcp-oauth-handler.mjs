@@ -32,7 +32,7 @@ async function workspaceCall(env, props, tool, args, forward, deny, id) {
   const listing = tool === projectList.name;
   const scope = tool === 'nyaninja.terminal.execute' ? 'terminal.execute'
     : tool === 'nyaninja.computer.observe' ? 'computer.observe'
-    : ['nyaninja.replay', 'nyaninja.mirror'].includes(tool) ? 'mission.read' : 'workspace.read';
+    : ['nyaninja.missions.list', 'nyaninja.replay', 'nyaninja.mirror'].includes(tool) ? 'mission.read' : 'workspace.read';
   const projectId = listing ? null : args.projectId;
   try {
     const workspace = coordinator(env, ownerWorkspaceCoordinatorName(workspaceId));
