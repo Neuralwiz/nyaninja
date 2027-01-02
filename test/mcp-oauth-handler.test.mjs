@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createDelegatedAgentGrantStore } from '../src/runner/delegated-agent-grant-store.mjs';
 import { createOAuthMcpHandler } from '../src/runner/mcp-oauth-handler.mjs';
 
 const projectId = 'a'.repeat(32);
@@ -188,4 +190,81 @@ test('Computer observation requires explicit consent on top of read scope', asyn
   ctx.props.computerObserve = true;
   await invoke('nyaninja.computer.observe', {}, {}, ctx);
   assert.deepEqual(calls[0].body.params.arguments, { projectId });
+});
+
+test('workspace consent resolves a sole project without manual selection, but never guesses among multiple projects', async () => {
+  const workspaceId = 'c'.repeat(32);
+  const projects = [{ projectId, title: 'Only project' }];
+  const forwarded = [];
+  let denied = false;
+  let minted = 0, revoked = 0;
+  const env = {
+    REPAIR_COORDINATOR: {
+      getByName(name) {
+        if (name === 'owner-workspace-v1:' + workspaceId) return {
+          async resolveMcpWorkspaceTarget({ projectId: target, scope, grantToken: token }) {
+            assert.equal(token, grantToken);
+            assert.equal(scope, 'terminal.execute');
+            if (denied) return null;
+            return target === null ? { projects } : projects.some(p => p.projectId === target)
+              ? { projectKey: 'd'.repeat(64) } : null;
+          }
+        };
+        assert.equal(name, projectId);
+        return {
+          async matchesProjectAccess() { return { authorized: true }; },
+          async mintDelegatedAgentGrant({ scopes }) {
+            assert.deepEqual(scopes, ['terminal.execute']);
+            minted++; return { token: 'e'.repeat(64), grantId: 'f'.repeat(32) };
+          },
+          async revokeDelegatedAgentGrant() { revoked++; }
+        };
+      }
+    }
+  };
+  const ctx = { auth: { scope: ['mcp:read'] }, props: { workspaceId, sessionId: null, grantToken, terminalExecute: true } };
+  const handler = createOAuthMcpHandler({ dispatch: async request => {
+    forwarded.push((await request.json()).params.arguments);
+    return Response.json({ jsonrpc: '2.0', id: 1, result: { ok: true } });
+  } });
+  const invoke = async (args, context = ctx) => (await handler.fetch(new Request('https://nyaninja.cryptchat.chat/mcp/oauth', {
+    method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'nyaninja.terminal.execute', arguments: args } })
+  }), env, context)).json();
+
+  assert.equal((await invoke({ command: 'pwd' })).result.ok, true);
+  assert.deepEqual(forwarded, [{ command: 'pwd', projectId }]);
+  assert.equal(minted, 1); assert.equal(revoked, 1);
+
+  projects.push({ projectId: 'a1'.repeat(16), title: 'Other project' });
+  const ambiguous = await invoke({ command: 'pwd' });
+  assert.equal(ambiguous.error.message, 'MCP_PROJECT_BINDING_REQUIRED');
+  assert.equal(ambiguous.error.data.projects.length, 2);
+  assert.equal((await invoke({ command: 'pwd', projectId: null })).error.message, 'MCP_PROJECT_BINDING_REQUIRED');
+  assert.equal((await invoke({ command: 'pwd', projectId: '0'.repeat(32) })).error.message, 'MCP_WORKSPACE_ACCESS_DENIED');
+  assert.equal((await invoke({ command: 'pwd' }, { ...ctx, props: { ...ctx.props, terminalExecute: false } })).error.message, 'MCP_TOOL_NOT_AUTHORIZED');
+  denied = true;
+  assert.equal((await invoke({ command: 'pwd' })).error.message, 'MCP_WORKSPACE_ACCESS_DENIED');
+  assert.equal(forwarded.length, 1);
+  assert.equal(minted, 1);
+});
+
+test('OAuth refresh window does not truncate 30-day consent and grant expiry remains authoritative', async () => {
+  const source = await readFile(new URL('../src/runner/mcp-oauth-server.mjs', import.meta.url), 'utf8');
+  assert.match(source, /refreshTokenTTL: 30 \* 24 \* 60 \* 60/);
+  const values = new Map();
+  let now = 100000;
+  const store = createDelegatedAgentGrantStore({
+    storage: { kv: { get: key => values.get(key), put: (key, value) => values.set(key, value) }, transactionSync: f => f() },
+    now: () => now
+  });
+  const scopes = ['workspace.read', 'terminal.execute'];
+  const grant = store.mint({ projectId, scopes, ttlMs: 2592000000, oauthConsentDuration: '30d' });
+  const access = () => store.authorize({ projectId, grantToken: grant.token, scope: 'terminal.execute' });
+  now += 3600001;
+  assert.equal(access().authorized, true);
+  now = grant.expiresAt;
+  assert.equal(access().reason, 'DELEGATED_AGENT_GRANT_EXPIRED');
+  const next = store.mint({ projectId, scopes, ttlMs: 7200000 });
+  store.revoke({ projectId, grantId: next.grantId });
+  assert.equal(store.authorize({ projectId, grantToken: next.token, scope: 'terminal.execute' }).reason, 'DELEGATED_AGENT_GRANT_REVOKED');
 });

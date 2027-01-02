@@ -24,7 +24,9 @@ export function createMcpOAuthProvider({ origin, consentHandler }) {
     resourceMetadata: { resource },
     clientIdMetadataDocumentEnabled: true,
     accessTokenTTL: 900,
-    refreshTokenTTL: 3600,
+    // OAuth transport refresh must not expire earlier than 30-day consent.
+    // The independently checked, revocable delegated grant still sets access lifetime.
+    refreshTokenTTL: 30 * 24 * 60 * 60,
     allowTokenExchangeGrant: false
   });
 }
