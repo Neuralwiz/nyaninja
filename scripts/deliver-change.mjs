@@ -11,6 +11,7 @@ import { runFastCheck } from './run-fast-check.mjs';
 
 const args = new Set(process.argv.slice(2));
 const wait = args.has('--wait');
+const offline = args.has('--offline');
 const fastOnly = args.has('--fast');
 const baseRef = process.argv.includes('--base')
   ? process.argv[process.argv.indexOf('--base') + 1]
@@ -26,14 +27,16 @@ const writeReceipt = receipt => {
   writeFileSync('artifacts/delivery-receipt.json', JSON.stringify(receipt, null, 2) + '\n');
 };
 
-git('fetch', '--quiet', 'origin', 'main');
+if (offline && wait) fail('offline verification cannot wait for GitHub');
+if (offline && !args.has('--base')) fail('offline verification requires an explicit base revision');
+if (!offline) git('fetch', '--quiet', 'origin', 'main');
 const head = git('rev-parse', 'HEAD');
 const branch = git('rev-parse', '--abbrev-ref', 'HEAD');
 const base = git('rev-parse', baseRef);
 if (branch === 'main' || branch === 'development') {
   fail('delivery runs on a short-lived work branch, not ' + branch);
 }
-const dirty = git('status', '--porcelain', '--untracked-files=no');
+const dirty = git('status', '--porcelain', '--untracked-files=all');
 if (dirty) fail('worktree has uncommitted changes');
 
 const scope = classifyFromGit({ base, head });
@@ -42,6 +45,8 @@ const receipt = {
   branch,
   baseRef,
   baseSha: base,
+  mode: offline ? 'offline_feedback' : 'delivery_feedback',
+  releaseAuthorized: false,
   headSha: head,
   changedFiles: scope.changedFiles,
   documentationOnly: scope.documentationOnly,
@@ -107,5 +112,11 @@ if (wait) {
   }
 }
 
+if (git('rev-parse', 'HEAD') !== head || git('status', '--porcelain', '--untracked-files=all')) {
+  receipt.steps.revision = { status: 'failed' };
+  writeReceipt(receipt);
+  fail('revision or worktree changed during verification');
+}
+receipt.steps.revision = { status: 'passed' };
 writeReceipt(receipt);
 console.log(JSON.stringify(receipt, null, 2));

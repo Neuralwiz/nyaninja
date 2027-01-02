@@ -924,10 +924,14 @@ export class NyaNinjaExecutionAgent extends Agent {
     if (!container) throw new Error("NYANINJA_LINUX_CONTAINER_NOT_CONFIGURED");
     if (!container.running) {
       const snapshot = snapshotRecord(await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY));
+      const instance = this.env?.NYANINJA_EXECUTION_INSTANCE ?? "standard-2";
+      if (!["standard-2", "standard-3", "standard-4"].includes(instance)) {
+        throw new Error("NYANINJA_EXECUTION_INSTANCE_INVALID");
+      }
       const common = {
         entrypoint: ["sleep", "infinity"],
         enableInternet: true,
-        instance: "standard-2"
+        instance
       };
       let restoredFromSnapshot = false;
       if (snapshot?.id) {
