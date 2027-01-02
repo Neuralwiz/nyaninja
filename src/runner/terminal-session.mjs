@@ -204,16 +204,17 @@ elif op == 'stop':
             time.sleep(0.2)
         if alive(meta):
             print(json.dumps({'error': 'JOB_TERMINATION_UNCONFIRMED', 'job': describe(i)})); sys.exit(0)
-        # A dead leader alone does not establish that its descendants stopped.
-        try:
-            os.killpg(meta.get('pgid', meta['pid']), 0)
-        except ProcessLookupError:
-            meta['stoppedAt'] = int(time.time() * 1000)
-            save(i, meta)
-        except OSError:
-            print(json.dumps({'error': 'JOB_TERMINATION_UNCONFIRMED', 'job': describe(i)})); sys.exit(0)
-        else:
-            print(json.dumps({'error': 'JOB_TERMINATION_UNCONFIRMED', 'job': describe(i)})); sys.exit(0)
+        # Observe the entire group, not just its leader; never signal an unverified survivor.
+        deadline = time.monotonic() + 2
+        while True:
+            members = group_members(meta)
+            if members is not None and not any(member['active'] for member in members):
+                meta['stoppedAt'] = int(time.time() * 1000)
+                save(i, meta)
+                break
+            if time.monotonic() >= deadline:
+                print(json.dumps({'error': 'JOB_TERMINATION_UNCONFIRMED', 'job': describe(i)})); sys.exit(0)
+            time.sleep(0.1)
     result = {'job': describe(i), 'log': tail(i, data.get('tailChars', 3000))}
 elif op == 'list':
     jobs = []
