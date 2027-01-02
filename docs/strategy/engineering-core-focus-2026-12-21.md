@@ -77,6 +77,30 @@ Severity reflects impact on autonomous coding of real repositories, including Ny
 | P1 | Cross-run causal lessons hydrate only the current run journal | `causal-learning.mjs`, `journal.mjs` | Persist admitted lessons via existing project-memory `lesson` kind |
 | P2 | Chat composition moved out of the Worker entrypoint | `chat-runtime.mjs` owns `runNyaNinjaChat`; `worker-api.mjs` routes and re-exports | Keep one Operator and one `handleXaiChat` contract; continue extracting remaining route handlers without a second runtime |
 
+## Integration-first maturity gates (2027-01-01)
+
+The goal is to use NyaNinja's intelligence rather than continually expand its architecture. These gates refine the existing core focus, not a separate implementation queue. All remain unproven until exact end-to-end evidence is recorded.
+
+1. Computational intelligence: verified method evidence changes an actual algorithm choice on an unseen workload, compared with fixed baselines at equal correctness and measured cost.
+2. Creative reality closure: a scene-bound observation leads to an authored intervention, isolated execution and independent verification of the same product; rejected candidates preserve the baseline.
+3. Original vertical slice: ordinary Studio chat produces an original playable encounter without silent legacy recipe substitution; verify asset identity, runtime behavior and delivery.
+4. Knowledge transfer: verified methods improve a different project without transferring asset identity or inheriting verification.
+
+These are acceptance gates, not permission to add new engines or bypass existing engineering acceptance, security or deployment requirements. Recheck open PRs and current source first. Prefer closing failed checks and proving existing paths over accumulating speculative work.
+
+## Strategy-to-evidence traceability
+
+For each maturity gate, maintain a trace from intended outcome to the actual product entry point, execution adapter, exact artifact identity, independent evaluator and observed result. A passing component test is not a passing maturity gate.
+
+| Gate | Candidate implementation / evidence to inspect | Remaining acceptance |
+|---|---|---|
+| Computational intelligence | [#963](https://github.com/Neuralwiz/nyaninja/pull/963): method selection and Laboratory execution changes | Unseen workload, actual execution, equal correctness, measured baseline comparison |
+| Creative reality closure | [#961](https://github.com/Neuralwiz/nyaninja/pull/961), [#962](https://github.com/Neuralwiz/nyaninja/pull/962): revision-bound feedback and isolated refinement | Ordinary-chat intervention and independent same-product verification |
+| Original vertical slice | [#862](https://github.com/Neuralwiz/nyaninja/pull/862): authored geometry planning | Actual original construction, Godot integration and playable delivery |
+| Knowledge transfer | [#963](https://github.com/Neuralwiz/nyaninja/pull/963): method-memory changes | Independent second-project acceptance, no inherited verification |
+
+These PR references are a dated investigation index (2027-01-01), not claims of merged or deployed capabilities. Recheck exact heads and current main before acting. Record successful and failed acceptance receipts in existing evidence locations rather than creating a parallel registry.
+
 ## Immediate execution order
 
 Recheck issue state, current source and open PRs before acting on dated gap references. Do not recreate a capability already merged or treat a pending PR as deployed.

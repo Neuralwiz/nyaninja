@@ -1,5 +1,7 @@
 # Architecture decisions
 
+Development priority is owned by the [active engineering focus](docs/strategy/engineering-core-focus-2026-12-21.md); contributor rules are in [AGENTS.md](AGENTS.md). Historical designs do not establish current runtime behavior. Prefer one verified end-to-end path over multiple partially connected abstractions.
+
 ## One Operator, capability modules
 NyaNinja has one authoritative task/project lifecycle. Research, coding, design, browser work, games, assets and evolution are coordinated capabilities—not competing agents with separate truths or journals.
 

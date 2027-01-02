@@ -4,7 +4,7 @@ NyaNinja is an autonomous engineering system in development. Its purpose is to h
 
 The system is built around **one Operator, one Mission/task model, policy-governed capabilities and one evidence lineage**. Research, browser interaction, project editing, execution and verification are capabilities within NyaNinja—not separate agents with competing state, journals or schedulers.
 
-> **Current focus (aligned 2026-12-25):** finish one Autonomous Engineering Core—intent, project identity, planning, tools, terminal/GitHub/WebAgent execution, independent verification, recovery and durable memory. Creative construction, web production, repository stewardship and application intelligence use that same core. Robotics and new specialist surfaces stay paused unless required for shared runtime health. Existing code and project data stay preserved. See [Engineering core focus](docs/strategy/engineering-core-focus-2026-12-21.md).
+> **Current focus:** consolidate the shared Autonomous Engineering Core and prove its end-to-end behavior before expanding it. Creative construction, web production and repository stewardship use that same core. See the [active engineering focus](docs/strategy/engineering-core-focus-2026-12-21.md).
 
 > **Implementation status matters:** this repository contains working foundations and connected vertical slices, alongside adapters, prototypes and planned integrations. A module existing or a test passing does not by itself mean the capability is enabled in production.
 
@@ -18,7 +18,7 @@ The system is built around **one Operator, one Mission/task model, policy-govern
 - **Evidence and safety:** hash-bound receipts, explicit uncertain states, protected evaluation surfaces and owner approval for consequential actions.
 - **Preserved specialist slices:** game, asset, finance and related modules remain in the repository as earlier proving grounds; they are not the active expansion target while the engineering core is unfinished.
 
-See the [engineering core focus](docs/strategy/engineering-core-focus-2026-12-21.md), the [mission and collaboration charter](docs/strategy/mission-and-collaboration-charter.md), the [autonomous development north star](docs/strategy/autonomous-development-north-star-2026-12-24.md) and the [autonomous engineering integration plan](docs/architecture/autonomous-engineering-integration-plan.md) for direction and acceptance criteria. Those documents describe intended progression; they do not override the current code or deployment state. The north star does not replace the active engineering-core queue.
+The [active engineering focus](docs/strategy/engineering-core-focus-2026-12-21.md) owns the development queue. The [collaboration charter](docs/strategy/mission-and-collaboration-charter.md) owns long-term collaboration principles. Dated strategies and integration plans are historical context, not competing queues.
 
 ## Architecture principles
 
