@@ -48,7 +48,7 @@ function memoryStore() {
   };
 }
 
-function runtimeFor(store, runId) {
+function runtimeFor(store, runId, onProof = null) {
   const journal = new RunJournal({
     runId, projectId: 'project-tool-ordering', missionId: 'mission-tool-ordering'
   });
@@ -59,7 +59,11 @@ function runtimeFor(store, runId) {
     missionId: 'mission-tool-ordering',
     projectMemoryStore: store,
     verifyPatternProof: createIndependentPatternVerifier({ journal }),
-    verifySkill: createIndependentSkillVerifier({ journal })
+    verifySkill: async input => {
+      const proof = await createIndependentSkillVerifier({ journal })(input);
+      onProof?.();
+      return proof;
+    }
   });
 }
 
@@ -279,4 +283,47 @@ test('zero capacity and cancellation cannot produce a learned method', async () 
     assert.equal(cycle.admitted, null);
     assert.equal(store.memories.length, 0);
   }
+});
+
+for (const boundary of ['tool_ordering.independent_verification', 'laboratory_verify']) {
+  test('abort during ' + boundary + ' prevents skill admission', async () => {
+    const store = memoryStore();
+    const controller = new AbortController();
+    const runtime = runtimeFor(store, 'ordering-interrupted');
+    const journal = {
+      async append(entry) {
+        const receipt = await runtime.journal.append(entry);
+        if (entry.name === boundary) controller.abort();
+        return receipt;
+      }
+    };
+    const cycle = await runAdaptiveToolOrderingCycle({
+      runtime: { ...runtime, journal }, signal: controller.signal
+    });
+    assert.equal(controller.signal.aborted, true);
+    assert.equal(cycle.status, 'not_run');
+    assert.equal(cycle.admitted, null);
+    assert.equal(store.memories.length, 0);
+    assert.equal(runtime.journal.entries.some(row => row.name === 'cognition.skill_verified'), false);
+  });
+}
+
+test('a non-persisted candidate is never reported as admitted', async () => {
+  const store = memoryStore();
+  const runtime = runtimeFor(store, 'ordering-preview');
+  const cycle = await runAdaptiveToolOrderingCycle({ runtime, persist: false });
+  assert.equal(cycle.status, 'candidate');
+  assert.equal(store.memories.length, 0);
+});
+
+test('cancellation while awaiting the final verifier leaves no proven method', async () => {
+  const controller = new AbortController();
+  const store = memoryStore();
+  const runtime = runtimeFor(store, 'ordering-proof', () => controller.abort());
+  const cycle = await runAdaptiveToolOrderingCycle({ runtime, signal: controller.signal });
+  assert.equal(controller.signal.aborted, true);
+  assert.equal(cycle.status, 'not_run');
+  assert.equal(cycle.reason, 'EXPERIMENT_CANCELLED');
+  assert.equal(store.memories.length, 0);
+  assert.equal(runtime.journal.entries.some(row => row.name === 'cognition.skill_verified'), false);
 });

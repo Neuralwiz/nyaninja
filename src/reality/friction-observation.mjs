@@ -136,7 +136,18 @@ function journalBound(entry) {
 export function createMirrorPacket({ missionId, journal, sourceSha = null, hop = 0 } = {}) {
   if (!ID.test(missionId ?? '') || !journal || !Array.isArray(journal.entries)) fail('MIRROR_PACKET_INVALID');
   if (!Number.isSafeInteger(hop) || hop < 0 || hop > 2) fail('MIRROR_HOP_INVALID');
-  const citableReceipts = journal.entries.filter(journalBound).slice(-12).map(entry => ({
+  if (journal.missionId != null && journal.missionId !== missionId) fail('MIRROR_JOURNAL_SCOPE_MISMATCH');
+  let projectId = journal.projectId;
+  const bound = journal.entries.filter(entry => {
+    projectId ??= entry?.projectId;
+    if ((entry?.missionId != null && entry.missionId !== missionId) ||
+        (entry?.projectId != null && entry.projectId !== projectId) ||
+        (journal.runId != null && entry?.runId != null && entry.runId !== journal.runId)) {
+      fail('MIRROR_JOURNAL_SCOPE_MISMATCH');
+    }
+    return journalBound(entry);
+  });
+  const citableReceipts = bound.slice(-12).map(entry => ({
     id: entry.id,
     replayId: typeof entry.runId === 'string' ? entry.runId + ':' + entry.seq + ':' + entry.hash : null,
     hash: entry.hash,
@@ -144,8 +155,8 @@ export function createMirrorPacket({ missionId, journal, sourceSha = null, hop =
     status: entry.status,
     kind: redact(entry.kind, 40)
   }));
-  const failures = journal.entries.filter(entry =>
-    journalBound(entry) && ['failed', 'blocked', 'unknown', 'not_run'].includes(entry.status)).slice(-8).map(entry => ({
+  const failures = bound.filter(entry =>
+    ['failed', 'blocked', 'unknown', 'not_run'].includes(entry.status)).slice(-8).map(entry => ({
     id: entry.id,
     hash: entry.hash,
     name: redact(entry.name, 64),
@@ -153,8 +164,8 @@ export function createMirrorPacket({ missionId, journal, sourceSha = null, hop =
     journalBound: true,
     verified: false
   }));
-  const friction = journal.entries.filter(entry =>
-    journalBound(entry) && entry?.kind === 'cognition' && entry?.name === 'friction.observation').slice(-8).map(entry => ({
+  const friction = bound.filter(entry =>
+    entry?.kind === 'cognition' && entry?.name === 'friction.observation').slice(-8).map(entry => ({
     id: entry.id,
     hash: entry.hash,
     status: entry.output?.status ?? 'unverified',

@@ -134,6 +134,7 @@ export async function runAdaptiveToolOrderingCycle({
     }
   });
 
+  if (signal?.aborted) return skip('EXPERIMENT_CANCELLED');
   if (!comparison.selected) {
     return Object.freeze({
       status: 'no_improvement',
@@ -196,6 +197,7 @@ export async function runAdaptiveToolOrderingCycle({
     }
   });
 
+  if (signal?.aborted) return skip('EXPERIMENT_CANCELLED');
   const skillEngine = runtime.cognitiveSkillEngine;
   const candidateSkill = await skillEngine.crystallizeAlgorithmSkill({
     skillId: 'skill-adaptive-tool-ordering',
@@ -203,8 +205,10 @@ export async function runAdaptiveToolOrderingCycle({
     sourceReceipts: [{ id: observation.id, hash: observation.hash }],
     verification: comparison.selected
   });
+  if (signal?.aborted) return skip('EXPERIMENT_CANCELLED');
   const admitted = persist
     ? await skillEngine.admitSkill({
+      signal,
       skillId: candidateSkill.skillId,
       verification: {
         independent: true,
@@ -217,9 +221,10 @@ export async function runAdaptiveToolOrderingCycle({
       }
     })
     : candidateSkill;
+  if (!admitted) return skip(signal?.aborted ? 'EXPERIMENT_CANCELLED' : 'SKILL_ADMISSION_INCOMPLETE');
 
   return Object.freeze({
-    status: 'admitted',
+    status: persist ? 'admitted' : 'candidate',
     baseline,
     laboratory,
     verifications,
