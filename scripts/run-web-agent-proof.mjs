@@ -35,10 +35,16 @@ fs.mkdirSync(out, { recursive: true });
 
 // Two origins on two different sites (127.0.0.1 vs localhost) so the consent frame is cross-site:
 // an out-of-process frame with site isolation on, an in-process cross-origin frame with it off.
+let repairPage = '';
 const serve = (rewrite) => new Promise(resolve => {
   const server = http.createServer((request, response) => {
     const name = decodeURIComponent(new URL(request.url, 'http://x').pathname).replace(/^\/+/, '') || 'index.html';
     if (request.method === 'POST') { response.writeHead(200, { 'content-type': 'text/html' }); response.end('<h1>Skickat</h1>'); return; }
+    if (name === 'repair.html') {
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      response.end(repairPage);
+      return;
+    }
     if (name === 'api/slow') { setTimeout(() => { response.writeHead(200, { 'content-type': 'application/json' }); response.end('{"rows":42}'); }, 1200); return; }
     if (name === 'api/missing') { response.writeHead(404, { 'content-type': 'application/json' }); response.end('{"error":"missing"}'); return; }
     const file = path.join(fixtures, path.basename(name));
@@ -444,6 +450,38 @@ try {
   check('the approval gate reads the real label, not what the page claims', Boolean(spoofGate?.approvalRequest) && /Köp nu/.test(spoofGate.approvalRequest.summary), spoofGate && JSON.stringify(spoofGate.approvalRequest?.summary ?? spoofGate.decision));
   const spoofSequence = spoofed ? await tools.browser_act_sequence.execute({ steps: [{ type: 'click', ref: spoofed.ref }] }) : null;
   check('a sequence stops before the disguised purchase', spoofSequence?.steps?.[0]?.status === 'needs_approval' && !(await snapshot('tmp')).snapshot.text.includes('KÖPT'), JSON.stringify(spoofSequence?.steps));
+
+  // The host changes the served source between runs. Keep the URL and acceptance condition fixed.
+  const scenario = { url: '/repair.html', name: 'Advance', expected: 'Stage complete' };
+  const sha = value => createHash('sha256').update(value).digest('hex');
+  for (const [revision, handler, expectedError, expectedEffect] of [
+    ['broken', "throw new Error('stage failure')", true, false],
+    ['silent', "this.textContent='Working'", false, false],
+    ['fixed', "document.querySelector('output').textContent='Stage complete'", false, true]
+  ]) {
+    repairPage = '<!doctype html><button type="button">Advance</button><output>Waiting</output>' +
+      '<script>document.querySelector("button").onclick=function(){' + handler + '}</script>';
+    await act({ type: 'navigate', url: mainOrigin + scenario.url });
+    const before = (await snapshot('tmp')).snapshot;
+    const target = node(before, item => item.role === 'button' && item.name === scenario.name);
+    const action = target && await act({ type: 'click', ref: target.ref, expect: { textIncludes: scenario.expected } });
+    const diagnostics = await tools.browser_devtools.execute({});
+    const after = await snapshot('repair-' + revision);
+    const oracle = await runBrowser(`async () => {
+      const r = await browser.cdp({ method: 'Runtime.evaluate', sessionId: 'active',
+        params: { expression: 'document.querySelector("output").textContent', returnByValue: true } });
+      return r.result.value;
+    }`);
+    const errors = diagnostics.pageErrors;
+    const evidence = { revision, sourceDigest: sha(repairPage), scenarioDigest: sha(JSON.stringify(scenario)),
+      action: action?.status, errors: errors?.length, observed: oracle.result };
+    check('repair outcome ' + revision, before.text.includes('Waiting') &&
+      diagnostics.status === 'ok' && Array.isArray(errors) &&
+      (expectedError ? errors.some(item => item.text.includes('stage failure')) : errors.length === 0) &&
+      (expectedEffect ? action?.status === 'ok' : ['unexpected', 'no_effect'].includes(action?.status)) &&
+      after.snapshot?.text.includes(scenario.expected) === expectedEffect &&
+      oracle.result === (expectedEffect ? scenario.expected : 'Waiting'), JSON.stringify(evidence));
+  }
 
   // DevTools view of a broken page
   await act({ type: 'navigate', url: mainOrigin + '/buggy.html' });
