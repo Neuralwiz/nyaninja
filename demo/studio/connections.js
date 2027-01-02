@@ -221,7 +221,7 @@ $('#githubSnapshot').addEventListener('click', async event => {
     const commit = result.snapshot.resolvedCommitSha;
     const preflight = result.materializationPreflight;
     setFeedback('Källmanifest sparat. Commit ' + commit.slice(0, 12) +
-      ' · ' + (result.manifest?.fileCount ?? result.snapshot.fileCount) + ' filer. '
+      ' · ' + (result.manifest?.fileCount ?? result.snapshot.fileCount) + ' filer. ' +
       (preflight?.ready ? 'Källan kan importeras till en tom arbetsyta.' : 'Import är blockerad av arbetsytepolicyn.'),
       preflight?.ready ? 'success' : 'error');
     await loadSnapshots();
