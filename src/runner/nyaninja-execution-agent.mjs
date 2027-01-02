@@ -521,7 +521,7 @@ export class NyaNinjaExecutionAgent extends Agent {
       const [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
         readHeadTail(process.stdout, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
         readHeadTail(process.stderr, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
-        process.exitCode
+        Promise.resolve(process.exitCode).then(code => Number.isInteger(code) && code >= 0 && code <= 255 ? code : null)
       ]);
       let sessionCwd = null;
       try {
@@ -1218,7 +1218,7 @@ export class NyaNinjaExecutionAgent extends Agent {
       [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
         readHeadTail(process.stdout, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
         readHeadTail(process.stderr, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
-        process.exitCode
+        Promise.resolve(process.exitCode).then(code => Number.isInteger(code) && code >= 0 && code <= 255 ? code : null)
       ]);
       await guard.assertCurrent();
     } catch (error) {
