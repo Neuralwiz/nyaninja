@@ -38,13 +38,14 @@ export async function executeReadOnlyTerminalBatch({
         [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
           readHeadTail(process.stdout, maxOutputBytes, maxOutputBytes * 2),
           readHeadTail(process.stderr, maxOutputBytes, maxOutputBytes * 2),
-          process.exitCode
+          Promise.resolve(process.exitCode).then(code => Number.isInteger(code) && code >= 0 && code <= 255 ? code : null)
         ]);
       } finally { signal?.removeEventListener('abort', stopGroup); }
       await assertCurrent();
       return {
         id: item.id, command: item.command, cwd: item.cwd,
         exitCode, success: exitCode === 0,
+        ...(exitCode === null ? { errorCode: 'TERMINAL_EXIT_STATUS_UNKNOWN' } : {}),
         durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
         stdout: redactTerminalOutput(terminalText(stdoutCaptured)), stderr: redactTerminalOutput(terminalText(stderrCaptured)),
         outputTruncated: stdoutCaptured.truncated || stderrCaptured.truncated,
