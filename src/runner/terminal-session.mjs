@@ -238,6 +238,11 @@ elif op == 'stop':
                 break
             if time.monotonic() >= deadline:
                 print(json.dumps({'error': 'JOB_TERMINATION_UNCONFIRMED', 'job': describe(i)})); sys.exit(0)
+            if members is not None:
+                known = {(m['pid'], m['startTicks']) for m in meta.get('verifiedMembers', [])}
+                for member in members:
+                    if member['active'] and (member['pid'], member['startTicks']) in known:
+                        signal_verified_member(meta, member, signal.SIGKILL)
             time.sleep(0.1)
     result = {'job': describe(i), 'log': tail(i, data.get('tailChars', 3000))}
 elif op == 'list':
