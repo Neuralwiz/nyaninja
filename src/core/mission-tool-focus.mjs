@@ -1,3 +1,4 @@
+import { extractNamedFilePaths } from './source-inspection-intent.mjs';
 import { composeMissionIntelligence } from './closed-loop-decision.mjs';
 import { projectNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 import { projectToolCapabilities } from './capability-projection.mjs';
@@ -465,6 +466,18 @@ export function rankMissionTools(tools, options = {}) {
   const baseline = retainAuthorizedCatalog(rankMissionToolsBaseline(tools, options), tools);
   if (options?.isolatedCandidate !== true || !options?.admittedAlgorithm) {
     return { ...baseline, algorithmApplied: false };
+  }
+  // The admitted ranker uses the last successful read. A revision alone does
+  // not identify a file, and one receipt cannot cover a multi-file request.
+  const paths = extractNamedFilePaths(options.goal);
+  if (paths.exact.length || paths.basenames.length) {
+    const read = [...(Array.isArray(options.priorReceipts) ? options.priorReceipts : []), ...(Array.isArray(options.receipts) ? options.receipts : [])].findLast(row =>
+      row?.kind === 'tool' && row.name === 'workspace_read_file' && row.status === 'ok');
+    const path = read?.output?.path ?? read?.input?.path;
+    if (read && (paths.exact.length !== 1 || paths.basenames.length ||
+        paths.exact[0] !== path || (read.input?.path != null && read.input.path !== path))) {
+      return { ...baseline, algorithmApplied: false };
+    }
   }
   return retainAuthorizedCatalog(applyAdmittedToolOrdering(baseline, {
     goal: options.goal,

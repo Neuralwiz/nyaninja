@@ -327,3 +327,21 @@ test('cancellation while awaiting the final verifier leaves no proven method', a
   assert.equal(store.memories.length, 0);
   assert.equal(runtime.journal.entries.some(row => row.name === 'cognition.skill_verified'), false);
 });
+
+test('a same-revision read cannot stand in for another file or a multi-file goal', () => {
+  const tools = catalogForCase({ tools: 'engineering' });
+  const algorithm = candidateAlgorithmRecord(TOOL_ORDERING_CANDIDATES[0], {
+    sourceDigest: sha('adaptive-tool-ordering'), lifecycle: 'admitted'
+  });
+  const path = 'mirror/check.gd';
+  const read = { kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path },
+    output: { path, sha256: sha('extends SceneTree'), content: 'extends SceneTree', workspaceRevision: 37 } };
+  const options = { mission: { plan: [] }, receipts: [read], workspaceRevision: 37,
+    isolatedCandidate: true, admittedAlgorithm: algorithm };
+  assert.equal(rankMissionTools(tools, { ...options, goal: 'Läs mirror/check.gd' }).algorithmApplied, true);
+  for (const goal of ['Läs mirror/project.godot', 'Läs mirror/check.gd och mirror/project.godot', 'Read other/check.gd']) {
+    const result = rankMissionTools(tools, { ...options, goal });
+    assert.equal(result.algorithmApplied, false);
+    assert.deepEqual(result.tools, focusMissionTools(tools, { ...options, goal, isolatedCandidate: false }));
+  }
+});
