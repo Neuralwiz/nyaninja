@@ -515,7 +515,7 @@ export class NyaNinjaExecutionAgent extends Agent {
       const container = await this.ensureContainer();
       const explicitCwd = validated.cwd === "/workspace" ? "" : validated.cwd;
       const process = await container.exec([
-        "setsid", "timeout", "--signal=TERM", "--kill-after=5", String(validated.timeoutSeconds),
+        "setsid", "--wait", "timeout", "--signal=TERM", "--kill-after=5", String(validated.timeoutSeconds),
         "bash", "-lc", TERMINAL_SESSION_WRAPPER, "nyaninja", validated.command, explicitCwd
       ], { cwd: validated.cwd });
       const [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
@@ -1200,7 +1200,7 @@ export class NyaNinjaExecutionAgent extends Agent {
     let process;
     try {
       process = await container.exec([
-      "setsid", "timeout", "--signal=TERM", "--kill-after=5", String(timeoutSeconds),
+      "setsid", "--wait", "timeout", "--signal=TERM", "--kill-after=5", String(timeoutSeconds),
       ...(session ? ["bash", "-lc", TERMINAL_SESSION_WRAPPER, "nyaninja", command, explicitCwd] : ["bash", "-lc", command])
     ], { cwd, ...(execEnv ? { env: execEnv } : {}), signal: guard.signal });
     } catch (error) {
