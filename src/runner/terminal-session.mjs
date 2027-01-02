@@ -210,6 +210,10 @@ elif op == 'stop':
     if not meta:
         print(json.dumps({'error': 'JOB_NOT_FOUND'})); sys.exit(0)
     if alive(meta):
+        observed = group_members(meta)
+        if observed is not None and alive(meta):
+            meta['verifiedMembers'] = [member for member in observed if member['active']]
+            save(i, meta)
         # Only signal the original process group; never a recycled PID belonging to another job.
         try:
             if os.getpgid(meta['pid']) == meta.get('pgid', meta['pid']) == meta['pid'] and alive(meta): os.killpg(meta['pid'], signal.SIGTERM)
