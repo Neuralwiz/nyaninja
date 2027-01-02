@@ -38,22 +38,17 @@ export async function runLaboratoryEvolution({
   environmentGenomeDigest,
   expectedBenefit = 2,
   budget = { maxCandidates: 3, maxParallelism: 1, maxCostUnits: 8, maxWallMs: 60_000 },
-  evaluateWorld = null
+  evaluateWorld = null, authorizeTask = null, signal = null, getConcurrencyBudget = null
 } = {}) {
   if (!Array.isArray(baselineFiles) || baselineFiles.length < 1) fail('LABORATORY_EVOLUTION_BASELINE_INVALID');
   if (!Array.isArray(candidates) || candidates.length < 2) fail('LABORATORY_EVOLUTION_CANDIDATES_INVALID');
-  const evaluate = typeof evaluateWorld === 'function' ? evaluateWorld : async ({ candidate, world }) => {
-    const required = Array.isArray(candidate.requiredSubstrings) ? candidate.requiredSubstrings : [];
-    const haystack = (candidate.files ?? []).map(file => file.content).join('\n');
-    const passed = required.length > 0 && required.every(item => haystack.includes(item));
-    return {
-      status: passed ? 'passed' : 'failed',
-      independent: true,
-      evaluatorId: 'NyaNinjaRepairSandbox',
-      score: passed ? 1 : 0,
-      worldId: world.worldId
-    };
-  };
+  const incomplete = (reason, schedulerStatus = 'not_run') => Object.freeze({
+    schema: LABORATORY_EVOLUTION_SCHEMA, status: 'not_run', reason, schedulerStatus,
+    productionPromoted: false
+  });
+  if (typeof evaluateWorld !== 'function') return incomplete('INDEPENDENT_EVALUATOR_REQUIRED');
+  if (typeof authorizeTask !== 'function') return incomplete('TASK_AUTHORIZATION_REQUIRED');
+  const started = performance.now();
   const costUnits = candidates.length * 2;
   if (!shouldGenerateEvolutionCandidates({
     expectedBenefit, costUnits, maxCostUnits: budget.maxCostUnits
@@ -117,44 +112,72 @@ export async function runLaboratoryEvolution({
     fail('LABORATORY_EVOLUTION_BASELINE_MISMATCH');
   }
 
-  const reports = [];
-  for (const [index, candidate] of candidates.entries()) {
+  const indexFor = task => candidates.findIndex(candidate =>
+    candidate.candidateId === task.context.evolution.candidateId &&
+    candidate.instanceId === task.context.evolution.instanceId);
+  const evaluateCandidate = async (index, taskSignal) => {
+    const candidate = candidates[index];
     const world = worlds[index];
     const tree = inspectCandidateTree({ files: candidate.files, claimedDigest: world.treeDigest });
-    const evaluation = await evaluate({ candidate, world, baselineDigest, constructorId: 'NyaNinjaExecutionAgent' });
-    if (evaluation?.evaluatorId === 'NyaNinjaExecutionAgent' || evaluation?.independent !== true) {
+    if (tree.status !== 'passed') fail('LABORATORY_EVOLUTION_TREE_INVALID');
+    const before = performance.now();
+    const evaluation = await evaluateWorld({ candidate: structuredClone(candidate), world: structuredClone(world), signal: taskSignal, baselineDigest, constructorId: 'NyaNinjaExecutionAgent' });
+    if (typeof evaluation?.evaluatorId !== 'string' || !evaluation.evaluatorId.trim() ||
+        evaluation.evaluatorId === 'NyaNinjaExecutionAgent' || evaluation?.independent !== true) {
       fail('LABORATORY_EVOLUTION_EVALUATOR_NOT_INDEPENDENT');
     }
     const passed = tree.status === 'passed' && evaluation.status === 'passed';
-    reports.push({
+    if (passed && (!Number.isFinite(evaluation.score) || evaluation.score < 0 || evaluation.score > 1)) {
+      fail('LABORATORY_EVOLUTION_SCORE_INVALID');
+    }
+    const verificationDigest = digest({ worldId: world.worldId, baselineDigest, evaluatorId: evaluation.evaluatorId,
+      candidateId: candidate.candidateId, passed, score: passed ? evaluation.score : null });
+    return {
       candidateId: candidate.candidateId,
       instanceId: candidate.instanceId,
       candidateSha: sha256(world.treeDigest).slice(0, 40),
       baseSha,
       status: passed ? 'completed' : 'failed',
-      metrics: { correctness: passed ? (evaluation.score ?? 1) : 0 },
+      metrics: { correctness: passed ? evaluation.score : 0 },
       costUnits: 2,
-      wallMs: evaluation.wallMs ?? 1,
+      wallMs: Math.max(1, Math.ceil(performance.now() - before)),
       benchmarkDigest: digest({ baselineDigest, treeDigest: world.treeDigest }),
-      verificationDigest: digest({ evaluatorId: evaluation.evaluatorId, treeDigest: world.treeDigest }),
+      verificationDigest,
       independentReviewerId: evaluation.evaluatorId,
       checks: [{
         id: 'independent-verification',
         status: passed ? 'passed' : 'failed',
-        evidenceDigest: digest({ worldId: world.worldId, evaluatorId: evaluation.evaluatorId })
+        evidenceDigest: verificationDigest
       }]
-    });
-  }
+    };
+  };
 
-  const store = createMemoryMissionTaskStore();
-  const scheduled = await runMissionTaskGraph({
-    compiledPlan: taskPlan.plan,
-    store,
-    authorizeTask: async () => ({ allowed: true, approved: true }),
-    executeTask: async ({ task }) => ({ taskId: task.id, baselineDigest }),
-    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest, independent: true })
+  const remaining = Math.floor(cycle.budget.maxWallMs - (performance.now() - started));
+  if (remaining < 1) return incomplete('WALL_BUDGET_EXHAUSTED');
+  const decide = (task, dependencies) => evaluateMissionEvolutionCycle({
+    cycle, results: task.dependsOn.map(id => dependencies[id].result.report)
   });
-  const decision = evaluateMissionEvolutionCycle({ cycle, results: reports });
+  const scheduled = await runMissionTaskGraph({
+    compiledPlan: taskPlan.plan, store: createMemoryMissionTaskStore(), signal, authorizeTask,
+    maxRunMs: remaining, taskTimeoutMs: Math.min(remaining, 900000),
+    getConcurrencyBudget: getConcurrencyBudget ?? (() => 1),
+    executeTask: async ({ task, dependencyResults, signal: taskSignal }) => task.id === 'evaluate_generation'
+      ? { decision: decide(task, dependencyResults) }
+      : { report: await evaluateCandidate(indexFor(task), taskSignal) },
+    verifyTask: async ({ task, result, resultDigest, dependencyResults }) => {
+      // Validate the handoff separately from the behavioral evaluator.
+      const valid = task.id === 'evaluate_generation'
+        ? digest(result.decision) === digest(decide(task, dependencyResults))
+        : result.report?.candidateId === task.context.evolution.candidateId &&
+          result.report?.instanceId === task.context.evolution.instanceId &&
+          result.report?.benchmarkDigest === digest({ baselineDigest, treeDigest: worlds[indexFor(task)].treeDigest });
+      return { status: valid ? 'passed' : 'failed', resultDigest, independent: false };
+    }
+  });
+  const decision = scheduled.taskStates?.evaluate_generation?.result?.decision;
+  if (scheduled.status !== 'completed' || !decision || signal?.aborted) {
+    return incomplete(scheduled.reason ?? 'EXPERIMENT_DAG_INCOMPLETE', scheduled.status);
+  }
   const useful = decision.candidates.filter(row => row.eligible);
   return Object.freeze({
     schema: LABORATORY_EVOLUTION_SCHEMA,

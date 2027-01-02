@@ -391,10 +391,28 @@ test('Fal concept images reject private URLs and laboratory restore stays honest
     snapshotHandle: handle
   });
   const resumed = resumeMissionEnvironment({ freeze, imageIdentity: 'b'.repeat(64) });
-  assert.equal(resumed.status, 'resumed');
+  assert.equal(resumed.status, 'restore_planned');
+  assert.equal(resumed.filesystem, 'snapshot_pending');
   assert.equal(resumed.processesPreserved, false);
   const godot = createGodotHeadlessAdapter({});
   const smoke = await godot.smoke({ glbBytes: new Uint8Array([1]), glbSha256: 'c'.repeat(64) });
   assert.equal(smoke.status, 'not_run');
   assert.equal(smoke.gameplay, 'not_run');
+});
+
+test('recovery plans require the current project and the actual stored snapshot', async () => {
+  const job = { projectId: PROJECT, jobId: 'ccf-' + 'a'.repeat(32), missionId: 'mission-1' };
+  const handle = createSnapshotHandle({ ...job, kind: 'mission', snapshotId: 'snapshot-123', imageIdentity: 'a'.repeat(64) });
+  const freeze = freezeMissionEnvironment({ job, snapshotHandle: handle });
+  let id = 'snapshot-other';
+  const tools = createCreativeComputeTools({
+    projectCoordinator: memoryStore().coordinator, projectId: PROJECT, missionId: job.missionId,
+    bucket: { async get() { return null; } },
+    executionAgent: { async readStoredContainerSnapshot() { return { id, imageIdentity: handle.imageIdentity }; } }
+  });
+  const resume = tools.find(tool => tool.name === 'creative_compute_resume');
+  assert.equal((await resume.execute({ freeze })).reason, 'STORED_SNAPSHOT_MISMATCH');
+  id = handle.snapshotId;
+  assert.equal((await resume.execute({ freeze })).status, 'restore_planned');
+  assert.equal((await resume.execute({ freeze: { ...freeze, projectId: 'other' } })).reason, 'CREATIVE_SNAPSHOT_SCOPE_MISMATCH');
 });

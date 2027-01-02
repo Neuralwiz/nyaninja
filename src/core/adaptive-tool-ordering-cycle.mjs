@@ -35,7 +35,7 @@ export async function runAdaptiveToolOrderingCycle({
   missionId = 'mission-tool-ordering',
   cycleId = 'tool-ordering-1',
   baseSha = 'd4785c28bba068f009daa6cb14254756adcc0b93',
-  persist = true
+  persist = true, signal = null, getConcurrencyBudget = null
 } = {}) {
   if (!runtime?.cognitiveSkillEngine || !runtime?.journal || !runtime?.patternEngine) {
     throw new Error('TOOL_ORDERING_RUNTIME_REQUIRED');
@@ -55,7 +55,17 @@ export async function runAdaptiveToolOrderingCycle({
     }
   });
 
+  const measurements = new Map();
   const laboratory = await runLaboratoryEvolution({
+    signal, getConcurrencyBudget,
+    // Only the pinned, in-memory benchmark is authorized in this adapter.
+    authorizeTask: async ({ task }) => {
+      const allowed = task.id === 'evaluate_generation'
+        ? task.capability.id === 'evolution.evaluate'
+        : task.capability.id === 'evolution.candidate' && TOOL_ORDERING_CANDIDATES.some(item =>
+          item.identity.replaceAll('.', '-') === task.context.evolution.candidateId);
+      return { allowed, approved: allowed };
+    },
     missionId,
     projectId,
     cycleId,
@@ -82,19 +92,27 @@ export async function runAdaptiveToolOrderingCycle({
       const verification = independentlyVerifyToolOrderingCandidate({
         candidate: { ...(match ?? { identity, version: '1.0.0' }), sourceDigest }
       });
+      measurements.set(candidate.candidateId, verification);
       return {
         status: verification.verified && verification.improved ? 'passed' : 'failed',
         independent: true,
         evaluatorId: INDEPENDENT_VERIFIER_ID,
-        score: verification.evidence?.train?.correctness ?? 0,
+        score: verification.evidence?.train?.correctness,
         wallMs: 1
       };
     }
   });
 
-  const verifications = TOOL_ORDERING_CANDIDATES.map(candidate =>
-    independentlyVerifyToolOrderingCandidate({ candidate: { ...candidate, sourceDigest } }));
+  const skip = reason => Object.freeze({ status: 'not_run', reason, baseline, laboratory,
+    admitted: null, productionPromoted: false, modelCalls: 0 });
+  if (laboratory.schedulerStatus !== 'completed' || !laboratory.decision || signal?.aborted) {
+    return skip(laboratory.reason ?? 'LABORATORY_INCOMPLETE');
+  }
+  const verifications = TOOL_ORDERING_CANDIDATES.map(candidate => measurements.get(candidate.identity.replaceAll('.', '-')));
+  if (verifications.some(item => !item)) return skip('LABORATORY_MEASUREMENT_MISSING');
   const comparison = compareVerifiedCandidates(verifications);
+  const selectedId = comparison.selected?.evidence?.candidateIdentity?.replaceAll('.', '-') ?? null;
+  if (selectedId !== laboratory.decision.selectedCandidateId) return skip('LABORATORY_SELECTION_MISMATCH');
   await runtime.journal.append({
     kind: 'cognition',
     name: 'tool_ordering.independent_verification',
@@ -102,6 +120,7 @@ export async function runAdaptiveToolOrderingCycle({
     input: { evaluationDigest: FROZEN_TOOL_ORDERING_EVALUATION_DIGEST },
     output: {
       laboratoryStatus: laboratory.status,
+      decisionDigest: laboratory.decision.decisionDigest,
       productionPromoted: laboratory.productionPromoted === true,
       selected: comparison.selected?.evidence?.candidateIdentity ?? null,
       noImprovement: comparison.noImprovement,

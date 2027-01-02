@@ -356,3 +356,39 @@ test('workspace export ignores artifact-bus binaries and still fails closed on w
     assert.equal(dirty.complete, false);
   } finally { cleanup(); }
 });
+
+test('unconfirmed snapshot failures retain the recovery point and never start blank', async t => {
+  const { agent, root } = localComputer();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const key = 'nyaninja:terminal:snapshot:v1';
+  const snapshot = { schema: 'nyaninja/linux-container-snapshot/v1', id: 'snap-retry', imageIdentity: null };
+  await agent.ctx.storage.put(key, snapshot);
+  agent.ctx.container.running = false;
+  const attempts = [];
+  agent.ctx.container.start = async options => {
+    attempts.push(options.containerSnapshot?.id);
+    throw new Error('temporary capacity issue');
+  };
+  await assert.rejects(agent.ensureContainer(), /SNAPSHOT_RESTORE_UNCONFIRMED/);
+  assert.deepEqual(attempts, [snapshot.id]);
+  assert.deepEqual(await agent.ctx.storage.get(key), snapshot);
+});
+
+for (const binaryFirst of [true, false]) {
+  test('workspace preserves replacement from ' + (binaryFirst ? 'binary to text' : 'text to binary'), { skip: !usable }, async t => {
+    const { agent, root, workspace } = localComputer();
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const name = 'public/assets/label.txt';
+    const raw = Buffer.from([0, 255, 7]);
+    const hash = data => createHash('sha256').update(data).digest('hex');
+    const asset = { path: name, contentBase64: raw.toString('base64'), sha256: hash(raw) };
+    const file = { path: name, content: 'hello', sha256: hash('hello') };
+    let revision = 0;
+    for (const binary of [binaryFirst, !binaryFirst]) {
+      const snapshot = { schema: 'nyaninja/project-execution-snapshot/v1', revision: ++revision,
+        files: binary ? [] : [file], totalBytes: binary ? 0 : 5 };
+      await agent.importWorkspace(agent.ctx.container, snapshot, binary ? [asset] : []);
+      assert.deepEqual(readFileSync(path.join(workspace, name)), binary ? raw : Buffer.from('hello'));
+    }
+  });
+}

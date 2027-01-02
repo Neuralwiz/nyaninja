@@ -191,6 +191,7 @@ test('learning cycle admits, persists, restarts, discovers and reuses the verifi
   assert.equal(cycle.productionPromoted, false);
   assert.equal(cycle.laboratory.productionPromoted, false);
   assert.equal(cycle.laboratory.schedulerStatus, 'completed');
+  assert.equal(cycle.laboratory.decision.selectedCandidateId, cycle.skill.algorithm.identity.replaceAll('.', '-'));
   assert.equal(cycle.skill.status, 'proven_in_scope');
   assert.equal(first.journal.entries.some(entry =>
     entry.name === 'cognition.skill_verified' && entry.output?.independent === true), true);
@@ -267,4 +268,15 @@ test('existing production ranking tests still see the baseline when no candidate
     { name: 'workspace_apply_edits', capabilities: ['workspace.write'], description: 'Use the latest workspace_read_file receipt before editing.' }
   ];
   assert.equal(focusMissionTools(tools, { goal: 'What is the latest game engine news?', mission: { plan: [] } })[0].name, 'search_web');
+});
+
+test('zero capacity and cancellation cannot produce a learned method', async () => {
+  for (const options of [{ getConcurrencyBudget: () => 0 }, { signal: AbortSignal.abort() }]) {
+    const store = memoryStore();
+    const runtime = runtimeFor(store, 'ordering-interrupted');
+    const cycle = await runAdaptiveToolOrderingCycle({ runtime, ...options });
+    assert.equal(cycle.status, 'not_run');
+    assert.equal(cycle.admitted, null);
+    assert.equal(store.memories.length, 0);
+  }
 });

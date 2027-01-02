@@ -150,6 +150,14 @@ export class BrowserWorldState {
     return structuredClone(entry);
   }
 
+  finishObservation(tabId, ticket) {
+    if (this.latestTicket.get(tabId) === ticket) this.latestTicket.delete(tabId);
+  }
+
+  hasPendingObservation(tabId = 'active') {
+    return this.latestTicket.has(tabId);
+  }
+
   current(tabId = 'active') {
     const entry = this.tabs.get(tabId);
     return entry ? structuredClone(entry) : null;

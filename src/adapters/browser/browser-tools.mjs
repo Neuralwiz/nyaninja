@@ -200,19 +200,39 @@ export function createBrowserTools({
     inputSchema: { type: 'object', properties: { maxNodes: { type: 'integer', minimum: 10, maximum: 250 }, maxText: { type: 'integer', minimum: 500, maximum: 12000 }, marks: { type: 'boolean' }, goal: { type: 'string', maxLength: 500 } }, additionalProperties: false },
     execute: async ({ maxNodes = 150, maxText = 6000, marks = true, goal = '' } = {}) => {
       emit({ type: 'execution.browser_started', tool: 'browser_snapshot' });
-      await loadTabScope();
       let ticket = worldState.beginObservation('active');
-      const raw = await runScopedBrowser(buildSnapshotProgram({ maxNodes, maxText, marks }));
-      if (evidenceOf(raw)?.nyaninja?.recoveredBlockedPage) ticket = worldState.beginObservation('active');
-      const evidence = evidenceOf(raw);
-      const payload = evidence?.nyaninja;
-      const observed = payload?.snapshot ? worldState.observe('active', payload.snapshot, Date.now(), ticket) : null;
+      let raw, evidence, payload, capturedAt, observed, strategyRecall;
+      try {
+        await loadTabScope();
+        raw = await runScopedBrowser(buildSnapshotProgram({ maxNodes, maxText, marks }));
+        evidence = evidenceOf(raw);
+        payload = evidence?.nyaninja;
+        if (payload?.recoveredBlockedPage) ticket = worldState.beginObservation('active');
+        capturedAt = Date.now();
+        strategyRecall = null;
+        if (typeof getJournalEntries === 'function' && payload?.snapshot?.url) {
+          try {
+            const recalled = recallVerifiedBrowserStrategy(await getJournalEntries(), { signature: payload.snapshot.url });
+            strategyRecall = recalled.status === 'ok'
+              ? { status: 'ok', signature: recalled.strategy.signature, evidenceDigest: recalled.strategy.evidenceDigest, steps: recalled.strategy.steps }
+              : { status: 'not_run', reason: recalled.reason };
+          } catch { strategyRecall = { status: 'not_run', reason: 'JOURNAL_UNAVAILABLE' }; }
+        }
+        // Publish refs and authentication state only after the final asynchronous read.
+        observed = payload?.snapshot ? worldState.observe('active', payload.snapshot, capturedAt, ticket) : null;
+      } finally {
+        worldState.finishObservation('active', ticket);
+      }
+      if (payload?.snapshot && !observed) {
+        emit({ type: 'execution.browser_completed', tool: 'browser_snapshot', status: 'failed', success: false });
+        return bindBrowserIdentity({ status: 'failed', reason: 'BROWSER_OBSERVATION_SUPERSEDED', screenshot: null });
+      }
       const websiteMap = payload?.snapshot ? buildWebsiteMap(payload.snapshot) : null;
       const taskPlan = payload?.snapshot && typeof goal === 'string' && goal.trim()
         ? buildBrowserTaskPlan({ ...payload.snapshot, websiteMap }, goal) : null;
       const screenshot = payload?.snapshot ? deliverableScreenshot(evidence) : null;
       const observation = payload?.snapshot ? assembleBrowserObservation({
-        snapshot: payload.snapshot, screenshot, visual: payload.pixels, worldState: observed, observedAt: Date.now()
+        snapshot: payload.snapshot, screenshot, visual: payload.pixels, worldState: observed, observedAt: capturedAt
       }) : null;
       const attention = observation ? evaluateVisualAttention({
         previous: lastObservation?.visual, current: payload.pixels, diagnostics: observation.diagnostics
@@ -222,15 +242,6 @@ export function createBrowserTools({
         ? locateClickTarget(observation, { name: goal.trim().slice(0, 80) })
         : null;
       const fusedTarget = located?.status === 'ok' ? located : null;
-      let strategyRecall = null;
-      if (typeof getJournalEntries === 'function' && observation?.url) {
-        try {
-          const recalled = recallVerifiedBrowserStrategy(await getJournalEntries(), { signature: observation.url });
-          strategyRecall = recalled.status === 'ok'
-            ? { status: 'ok', signature: recalled.strategy.signature, evidenceDigest: recalled.strategy.evidenceDigest, steps: recalled.strategy.steps }
-            : { status: 'not_run', reason: recalled.reason };
-        } catch { strategyRecall = { status: 'not_run', reason: 'JOURNAL_UNAVAILABLE' }; }
-      }
       const authState = payload?.snapshot ? classifyBrowserAuthState({
         url: payload.snapshot.url, title: payload.snapshot.title, nodes: payload.snapshot.nodes,
         text: payload.snapshot.text, diagnostics: payload.snapshot.diagnostics, readyState: payload.snapshot.readyState,
@@ -238,9 +249,7 @@ export function createBrowserTools({
       }) : null;
       if (authState) rememberAuthDestination(authState, payload.snapshot.url);
       const signInEscalation = authState ? evaluateSignInEscalation({ authState }) : null;
-      const output = payload?.snapshot && !observed && worldState.current('active')
-        ? { status: 'failed', reason: 'BROWSER_OBSERVATION_SUPERSEDED', notice: noticeOf(raw), screenshot: null }
-        : payload?.snapshot
+      const output = payload?.snapshot
         ? { status: 'ok', snapshot: { ...payload.snapshot, websiteMap }, worldState: observed ? { seq: observed.seq, digest: observed.digest, diff: observed.diff } : null, observation: observationReceipt(observation), ...(authState ? { authState } : {}), ...(signInEscalation ? { signInEscalation } : {}), attention, ...(fusedTarget ? { fusedTarget } : {}), ...(strategyRecall ? { strategyRecall } : {}), ...(taskPlan ? { taskPlan } : {}), marked: payload.marked === true, notice: noticeOf(raw), screenshot }
         : { status: 'failed', reason: payload?.error ?? safeError(raw), notice: noticeOf(raw), screenshot: null };
       emit({ type: 'execution.browser_completed', tool: 'browser_snapshot', status: output.status, success: output.status === 'ok' });
@@ -508,8 +517,15 @@ export function createBrowserTools({
     execute: async (input = {}) => {
       if (!input.text && !input.role) throw new Error('BROWSER_FIND_QUERY_REQUIRED');
       emit({ type: 'execution.browser_started', tool: 'browser_find' });
+      const before = worldState.current('active')?.seq;
+      const generation = sessionGeneration;
       const raw = await runScopedBrowser(buildFindProgram({ text: input.text ?? null, role: input.role ?? null, limit: input.limit ?? 20 }));
       const payload = evidenceOf(raw)?.nyaninja;
+      if (payload && !payload.error && (generation !== sessionGeneration ||
+          before !== worldState.current('active')?.seq || worldState.hasPendingObservation('active'))) {
+        emit({ type: 'execution.browser_completed', tool: 'browser_find', status: 'failed', success: false });
+        return { status: 'failed', reason: 'BROWSER_OBSERVATION_SUPERSEDED', matches: [] };
+      }
       if (payload && !payload.error && Array.isArray(payload.matches) && payload.matches.length) {
         worldState.extend('active', payload.matches, payload.url ?? null);
       }

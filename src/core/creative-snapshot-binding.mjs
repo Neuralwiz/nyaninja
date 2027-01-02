@@ -143,11 +143,11 @@ export function resumeMissionEnvironment({ freeze, imageIdentity = null, now = D
     now
   });
   return Object.freeze({
-    status: restore.status === 'restore' ? 'resumed' : restore.status,
+    status: restore.status === 'restore' ? 'restore_planned' : restore.status,
     jobId: freeze.jobId,
     missionState: freeze.missionState,
     restore,
-    filesystem: restore.status === 'restore' ? 'snapshot_restore' : 'cold_start',
+    filesystem: restore.status === 'restore' ? 'snapshot_pending' : 'cold_start',
     processesPreserved: false
   });
 }

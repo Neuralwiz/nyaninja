@@ -219,7 +219,7 @@ test('laboratory observation selection prefers cheap discriminating reads and do
 
 test('laboratory evolution keeps the baseline immutable and never promotes production', async () => {
   const baselineFiles = [{ path: 'src/value.mjs', content: 'export const value = 1;\n' }];
-  const result = await runLaboratoryEvolution({
+  const input = {
     missionId: 'mission-evolve',
     projectId: 'project-adaptive',
     cycleId: 'evolve-1',
@@ -245,7 +245,26 @@ test('laboratory evolution keeps the baseline immutable and never promotes produ
         requiredSubstrings: ['export const value = 1']
       }
     ]
-  });
+  };
+  assert.equal((await runLaboratoryEvolution(input)).reason, 'INDEPENDENT_EVALUATOR_REQUIRED');
+  let calls = 0;
+  input.evaluateWorld = async ({ candidate, signal }) => {
+    assert.equal(signal.aborted, false);
+    calls++;
+    const passed = candidate.candidateId === 'keep-export';
+    return { evaluatorId: 'test-reviewer', independent: true, status: passed ? 'passed' : 'failed', score: passed ? 1 : 0 };
+  };
+  assert.equal((await runLaboratoryEvolution(input)).reason, 'TASK_AUTHORIZATION_REQUIRED');
+  const deny = await runLaboratoryEvolution({ ...input, authorizeTask: async () => ({ allowed: false }) });
+  assert.equal(deny.status, 'not_run');
+  assert.equal(calls, 0);
+  input.authorizeTask = async () => ({ allowed: true, approved: true });
+  const result = await runLaboratoryEvolution(input);
+  assert.equal(calls, 2);
+  const missing = await runLaboratoryEvolution({ ...input, evaluateWorld: async () =>
+    ({ status: 'passed', independent: true, evaluatorId: 'test-reviewer' }) });
+  assert.equal(missing.status, 'not_run');
+  assert.equal(missing.decision, undefined);
   assert.equal(result.productionPromoted, false);
   assert.equal(result.schedulerStatus, 'completed');
   assert.equal(result.decision.selectedCandidateId, 'keep-export');
@@ -337,7 +356,8 @@ test('intelligence cycle can select a laboratory observation and evaluate isolat
   assert.equal(result.status, 'completed');
   assert.equal(result.observationSelection.selectedObservationId, 'source-read');
   assert.equal(result.laboratoryEvolution.productionPromoted, false);
-  assert.equal(result.decision.selectedCandidateId, 'keep-export');
+  assert.equal(result.laboratoryEvolution.reason, 'INDEPENDENT_EVALUATOR_REQUIRED');
+  assert.equal(result.decision, null);
 });
 
 test('Operator acquires the missing audit capability and returns a real repository result', async () => {

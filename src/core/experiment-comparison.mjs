@@ -23,13 +23,15 @@ export function compareRuntimeExperiment({ objectives, baseline, candidate }) {
   for (const receipt of [baseline, candidate]) {
     if (!receipt || typeof receipt.projectId !== 'string' || !receipt.projectId.trim() ||
         typeof receipt.artifactDigest !== 'string' || !digest.test(receipt.artifactDigest) ||
+        typeof receipt.environmentDigest !== 'string' || !digest.test(receipt.environmentDigest) ||
         typeof receipt.scenarioDigest !== 'string' || !digest.test(receipt.scenarioDigest) ||
         receipt.status !== 'observed') throw new TypeError('invalid runtime receipt');
   }
   if (baseline.projectId !== candidate.projectId ||
+      baseline.environmentDigest !== candidate.environmentDigest ||
       baseline.scenarioDigest !== candidate.scenarioDigest ||
       baseline.artifactDigest === candidate.artifactDigest) throw new TypeError('incomparable runtime receipts');
   return { ...compareExperiment({ objectives, baseline: baseline.metrics, candidate: candidate.metrics }),
-    projectId: baseline.projectId, scenarioDigest: baseline.scenarioDigest,
+    projectId: baseline.projectId, environmentDigest: baseline.environmentDigest, scenarioDigest: baseline.scenarioDigest,
     baselineDigest: baseline.artifactDigest, candidateDigest: candidate.artifactDigest };
 }

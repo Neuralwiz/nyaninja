@@ -249,3 +249,49 @@ test('only journaled verified strategies with evidence digests can be recalled',
   assert.equal(recalled.status, 'ok');
   assert.equal(recallVerifiedBrowserStrategy([{ kind: 'note', input: { strategy } }], { signature: 'arcade-start-black-screen' }).status, 'not_run');
 });
+
+for (const delayed of ['journal', 'find']) {
+  test('late ' + delayed + ' cannot republish evidence over a newer same-URL snapshot', async () => {
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const url = 'https://example.test/menu';
+    let pages = 0;
+    let finding = false;
+    const tools = Object.fromEntries(createBrowserTools({
+      getJournalEntries: async () => {
+        if (delayed === 'journal' && pages === 1) {
+          started.resolve();
+          await release.promise;
+        }
+        return [];
+      },
+      runBrowser: async () => {
+        if (finding) {
+          finding = false;
+          started.resolve();
+          await release.promise;
+          return completed({ url, matches: [{ ref: 'e7', role: 'button', name: 'Old' }], total: 1 });
+        }
+        pages++;
+        return completed({ kind: 'snapshot', snapshot: {
+          url, title: 'Menu', readyState: 'complete', text: 'page ' + pages,
+          nodes: [{ ref: 'e' + pages, role: 'button', name: 'Play' }], totalNodes: 1
+        } });
+      }
+    }).map(tool => [tool.name, tool]));
+    const observe = () => tools.browser_snapshot.execute({});
+    if (delayed === 'find') {
+      assert.equal((await observe()).status, 'ok');
+      finding = true;
+    }
+    const pending = finding ? tools.browser_find.execute({ text: 'Old' }) : observe();
+    await started.promise;
+    const current = await observe();
+    release.resolve();
+    const stale = await pending;
+    assert.equal(current.status, 'ok');
+    assert.equal(stale.status, 'failed');
+    assert.equal(stale.reason, 'BROWSER_OBSERVATION_SUPERSEDED');
+    assert.ok(!stale.screenshot && !stale.snapshot && !stale.matches?.length);
+  });
+}

@@ -922,7 +922,11 @@ export class NyaNinjaExecutionAgent extends Agent {
         try {
           await container.start({ ...common, containerSnapshot: { id: snapshot.id } });
           restoredFromSnapshot = true;
-        } catch {
+        } catch (error) {
+          // Transport and capacity failures must not discard the only recovery point.
+          if (!['SNAPSHOT_EXPIRED', 'SNAPSHOT_NOT_FOUND'].includes(error?.code)) {
+            throw new Error("CONTAINER_SNAPSHOT_RESTORE_UNCONFIRMED", { cause: error });
+          }
           if (typeof this.ctx.storage.delete === "function") await this.ctx.storage.delete(TERMINAL_SNAPSHOT_KEY);
           else await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, null);
           await this.ctx.storage.put(TOOLCHAIN_CACHE_KEY, null);
@@ -1071,11 +1075,13 @@ export class NyaNinjaExecutionAgent extends Agent {
     if (currentBinaryPaths.size !== validatedBinaryAssets.length) throw new Error("WORKSPACE_BINARY_ASSET_PATH_DUPLICATE");
     const priorPaths = await this.ctx.storage.get(WORKSPACE_SYNC_PATHS_KEY) ?? [];
     const priorBinaryPaths = await this.ctx.storage.get(BINARY_ASSET_SYNC_PATHS_KEY) ?? [];
+    // A replacement may change its representation at the same path.
+    const obsolete = path => !currentPaths.has(path) && !currentBinaryPaths.has(path);
     const remove = Array.isArray(priorPaths)
-      ? priorPaths.filter(path => safeWorkspacePath(path) && !currentPaths.has(path))
+      ? priorPaths.filter(path => safeWorkspacePath(path) && obsolete(path))
       : [];
     const removeBinary = Array.isArray(priorBinaryPaths)
-      ? priorBinaryPaths.filter(path => typeof path === "string" && path.startsWith("public/assets/") && safeWorkspacePath(path) && !currentBinaryPaths.has(path))
+      ? priorBinaryPaths.filter(path => typeof path === "string" && path.startsWith("public/assets/") && safeWorkspacePath(path) && obsolete(path))
       : [];
     const output = await runPython(container, SYNC_WORKSPACE_SCRIPT, { files, remove, binaryAssets: validatedBinaryAssets, removeBinary });
     const result = JSON.parse(output);
