@@ -24,7 +24,7 @@ export async function executeReadOnlyTerminalBatch({
       if (signal?.aborted) throw new Error('MISSION_RUN_FENCE_REJECTED');
       await assertCurrent();
       process = await container.exec([
-        'setsid', 'timeout', '--signal=TERM', '--kill-after=2', String(item.timeoutSeconds),
+        'setsid', '--wait', 'timeout', '--signal=TERM', '--kill-after=2', String(item.timeoutSeconds),
         item.executable, ...item.argv
       ], { cwd: item.cwd, ...(signal ? { signal } : {}) });
       const stopGroup = () => {
