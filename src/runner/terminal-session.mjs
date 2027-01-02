@@ -183,8 +183,18 @@ elif op == 'stop':
                 if os.getpgid(meta['pid']) == meta.get('pgid', meta['pid']) == meta['pid'] and alive(meta): os.killpg(meta['pid'], signal.SIGKILL)
             except Exception: pass
             time.sleep(0.2)
-        meta['stoppedAt'] = int(time.time() * 1000)
-        save(i, meta)
+        if alive(meta):
+            print(json.dumps({'error': 'JOB_TERMINATION_UNCONFIRMED', 'job': describe(i)})); sys.exit(0)
+        # A dead leader alone does not establish that its descendants stopped.
+        try:
+            os.killpg(meta.get('pgid', meta['pid']), 0)
+        except ProcessLookupError:
+            meta['stoppedAt'] = int(time.time() * 1000)
+            save(i, meta)
+        except OSError:
+            print(json.dumps({'error': 'JOB_TERMINATION_UNCONFIRMED', 'job': describe(i)})); sys.exit(0)
+        else:
+            print(json.dumps({'error': 'JOB_TERMINATION_UNCONFIRMED', 'job': describe(i)})); sys.exit(0)
     result = {'job': describe(i), 'log': tail(i, data.get('tailChars', 3000))}
 elif op == 'list':
     jobs = []
