@@ -198,7 +198,7 @@ function accessConfigured(env) {
     typeof env?.ACCESS_TEAM_DOMAIN === 'string' && env.ACCESS_TEAM_DOMAIN.endsWith('.cloudflareaccess.com');
 }
 
-function accountHash(email) {
+export function accountHash(email) {
   return createHash('sha256').update('nyaninja:owner-access-email:v1:' + email).digest('hex');
 }
 

@@ -754,6 +754,10 @@ export class RepairCoordinator extends DurableObject {
   matchesProjectAccess(input) { return this.projectOwnerAccessStore.matches(input); }
   recordChatStartDiagnostic(input) { return this.chatStartDiagnosticStore.record(input); }
   listChatStartDiagnostics() { return this.chatStartDiagnosticStore.list(); }
+  resolveMcpWorkspaceTarget(input) {
+    return this.ownerWorkspaceStore.mcpTarget(input, this.delegatedAgentGrantStore);
+  }
+
   mintDelegatedAgentGrant(input) { return this.delegatedAgentGrantStore.mint(input); }
   authorizeDelegatedAgentGrant(input) { return this.delegatedAgentGrantStore.authorize(input); }
   recordDelegatedAgentGrantSpend(input) { return this.delegatedAgentGrantStore.recordSpend(input); }

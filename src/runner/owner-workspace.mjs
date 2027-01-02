@@ -552,6 +552,24 @@ export function createOwnerWorkspaceStore({ storage, encryptionKey, now = () => 
       return { revokedCurrent, sessionId: targetSessionId };
     },
 
+    mcpTarget({ workspaceId, sessionId, projectId, scope, grantToken }, grants) {
+      if (!['workspace.read', 'mission.read', 'terminal.execute', 'computer.observe'].includes(scope)) return null;
+      const access = grants.authorize({ projectId: workspaceId, grantToken, scope });
+      if (!access.authorized) return null;
+      const record = read();
+      if (record?.schema !== 'nyaninja/owner-workspace/v1' || record.mergedInto ||
+          record.workspaceId !== workspaceId ||
+          (sessionId !== null && !record.sessions.some(item => item.sessionId === sessionId))) return null;
+      if (projectId === null) {
+        return { projects: record.projects.map(({ projectId, title }) => ({
+          projectId, title, active: record.active?.projectId === projectId
+        })) };
+      }
+      const project = record.projects.find(item => item.projectId === projectId);
+      if (!project) return null;
+      return { projectKey: decryptProjectKey(requireSecret(), workspaceId, projectId, project.keyCipher) };
+    },
+
     projectKey(session, projectId) {
       if (!PROJECT_ID.test(projectId ?? '')) return null;
       const record = authorizeRecord(read(), session);
