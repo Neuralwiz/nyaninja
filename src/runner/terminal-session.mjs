@@ -52,6 +52,96 @@ export const TERMINAL_JOB_WRAPPER = [
 ].join("\n");
 
 /** Background jobs live in the container: start detached, inspect, wait for text/port/exit, stop the whole group. */
+const GROUP_MEMBERS = String.raw`
+def group_members(meta):
+    members = []
+    pgid, sid = meta.get('pgid'), meta.get('sid')
+    if not isinstance(pgid, int) or not isinstance(sid, int) or pgid < 1 or sid < 1:
+        return None
+    for entry in os.listdir('/proc'):
+        if not entry.isdigit(): continue
+        try:
+            with open('/proc/' + entry + '/stat') as f: fields = f.read().rsplit(')', 1)[1].strip().split()
+            if int(fields[2]) == pgid and int(fields[3]) == sid:
+                members.append({'pid': int(entry), 'startTicks': fields[19], 'state': fields[0], 'active': fields[0] not in ('Z', 'X', 'x')})
+        except (FileNotFoundError, ProcessLookupError): continue
+        except (OSError, ValueError, IndexError): return None
+    return members
+`;
+
+// Keep the session leader unreaped until cleanup completes. WNOWAIT pins its
+// PID (and therefore the PGID) even when the leader exits before its children.
+const SUPERVISE = String.raw`
+import os, signal, subprocess, sys, time
+${GROUP_MEMBERS}
+cancelled = False
+def cancel(*_):
+    global cancelled
+    cancelled = True
+signal.signal(signal.SIGTERM, cancel)
+signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+deadline = time.monotonic() + int(sys.argv[1])
+if cancelled: sys.exit(143)
+child = subprocess.Popen(sys.argv[2:], start_new_session=True)
+meta = dict(pgid=child.pid, sid=child.pid)
+def active():
+    members = group_members(meta)
+    return members is None or any(m['active'] for m in members)
+def stop(sig):
+    try: os.killpg(child.pid, sig)
+    except ProcessLookupError: pass
+try:
+    timed_out = False
+    while not cancelled and time.monotonic() < deadline:
+        if os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT): break
+        time.sleep(0.025)
+    else:
+        timed_out = not cancelled
+        stop(signal.SIGTERM)
+        until = time.monotonic() + 1.5
+        while active() and time.monotonic() < until: time.sleep(0.05)
+finally:
+    # Also drain orphaned foreground children on ordinary shell exit.
+    stop(signal.SIGKILL)
+    until = time.monotonic() + 2
+    while active():
+        if time.monotonic() >= until:
+            print('JOB_TERMINATION_UNCONFIRMED', file=sys.stderr)
+            sys.exit(125)
+        stop(signal.SIGKILL)
+        time.sleep(0.05)
+code = child.wait()
+sys.exit(143 if cancelled else 124 if timed_out else code if code >= 0 else 128-code)
+`;
+
+export async function runTerminalGroup(container, argv, seconds, options, signal, read, limit) {
+  if (signal?.aborted) throw new Error('MISSION_RUN_FENCE_REJECTED');
+  // A transport abort could kill the supervisor before it drains the group.
+  const proc = await container.exec(['python3', '-I', '-c', SUPERVISE, String(seconds), ...argv], options);
+  const exit = Promise.resolve(proc.exitCode);
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    try { Promise.resolve(proc.kill(15)).catch(() => {}); } catch {}
+  };
+  signal?.addEventListener('abort', stop, { once: true });
+  if (signal?.aborted) stop();
+  try {
+    const [out, err, code] = await Promise.all([
+      read(proc.stdout, limit, limit * 2), read(proc.stderr, limit, limit * 2), exit
+    ]);
+    if (signal?.aborted) throw new Error('MISSION_RUN_FENCE_REJECTED');
+    return [out, err, Number.isInteger(code) && code >= 0 && code <= 255 ? code : null];
+  } catch (error) {
+    stop();
+    await exit.catch(() => {});
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', stop);
+  }
+}
+
 export const TERMINAL_JOB_SCRIPT = String.raw`
 import json, os, sys, time, signal, subprocess
 data = json.load(sys.stdin)
@@ -78,8 +168,31 @@ def alive(meta):
         with open('/proc/%d/stat' % pid) as f: fields = f.read().rsplit(')', 1)[1].strip().split()
         if not fields or fields[0] == 'Z': return False
         expected = meta.get('pidStartTicks')
-        return expected is None or (len(fields) > 19 and fields[19] == expected)
+        return (expected is not None and len(fields) > 19 and fields[19] == expected
+                and int(fields[2]) == meta.get('pgid', pid)
+                and int(fields[3]) == meta.get('sid', pid))
     except Exception: return False
+${GROUP_MEMBERS}
+def signal_verified_member(meta, member, sig):
+    # Caller must supply a previously authenticated member, not merely a matching group number.
+    if not hasattr(os, 'pidfd_open') or not hasattr(signal, 'pidfd_send_signal'):
+        return False
+    pid = member.get('pid')
+    if not isinstance(pid, int) or pid < 1 or not member.get('startTicks'):
+        return False
+    fd = None
+    try:
+        fd = os.pidfd_open(pid)
+        with open('/proc/%d/stat' % pid) as f: fields = f.read().rsplit(')', 1)[1].strip().split()
+        if (fields[0] in ('Z', 'X', 'x') or fields[19] != member['startTicks']
+                or int(fields[2]) != meta.get('pgid') or int(fields[3]) != meta.get('sid')):
+            return False
+        signal.pidfd_send_signal(fd, sig)
+        return True
+    except (OSError, ValueError, IndexError):
+        return False
+    finally:
+        if fd is not None: os.close(fd)
 def exit_code(i):
     try:
         with open(path(i, '.exit')) as f: return int(f.read().strip())
@@ -115,6 +228,9 @@ def describe(i):
     state = 'running' if running else ('stopped' if meta.get('stoppedAt') else ('exited' if code is not None else 'lost'))
     out = {'jobId': i, 'name': meta.get('name'), 'command': meta['command'][:300], 'state': state, 'exitCode': code,
            'startedAt': meta['startedAt'], 'runtimeSeconds': round(((meta.get('stoppedAt') or time.time() * 1000) - meta['startedAt']) / 1000) if running or meta.get('stoppedAt') else None}
+    members = group_members(meta)
+    out['groupObservation'] = 'unknown' if members is None else 'observed'
+    out['activeGroupMembers'] = None if members is None else sum(1 for member in members if member['active'])
     if meta.get('port'):
         addresses = listening(meta['port'])
         out['port'] = meta['port']
@@ -155,7 +271,7 @@ if op == 'start':
     log = open(path(i, '.log'), 'xb')
     proc = subprocess.Popen(['bash', '-lc', data['wrapper'], 'nyaninja', data['command'], data.get('cwd') or '', path(i, '.exit')],
                             stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, cwd=os.environ.get('NYANINJA_WORKSPACE', '/workspace'))
-    save(i, {'pid': proc.pid, 'pidStartTicks': process_start_ticks(proc.pid), 'command': data['command'], 'name': data.get('name'), 'startedAt': int(time.time() * 1000), 'port': data.get('port')})
+    save(i, {'pid': proc.pid, 'pgid': proc.pid, 'sid': proc.pid, 'pidStartTicks': process_start_ticks(proc.pid), 'command': data['command'], 'name': data.get('name'), 'startedAt': int(time.time() * 1000), 'port': data.get('port')})
     matched = wait(i, data.get('waitSeconds', 3), data.get('waitFor'), 0)
     result = {'job': describe(i), 'matched': matched, 'log': tail(i, data.get('tailChars', 6000))}
 elif op in ('status', 'logs', 'wait'):
@@ -171,20 +287,40 @@ elif op == 'stop':
     if not meta:
         print(json.dumps({'error': 'JOB_NOT_FOUND'})); sys.exit(0)
     if alive(meta):
+        observed = group_members(meta)
+        if observed is not None and alive(meta):
+            meta['verifiedMembers'] = [member for member in observed if member['active']]
+            save(i, meta)
         # Only signal the original process group; never a recycled PID belonging to another job.
         try:
-            if os.getpgid(meta['pid']) == meta['pid'] and alive(meta): os.killpg(meta['pid'], signal.SIGTERM)
+            if os.getpgid(meta['pid']) == meta.get('pgid', meta['pid']) == meta['pid'] and alive(meta): os.killpg(meta['pid'], signal.SIGTERM)
         except Exception: pass
         for _ in range(20):
             if not alive(meta): break
             time.sleep(0.25)
         if alive(meta):
             try:
-                if os.getpgid(meta['pid']) == meta['pid'] and alive(meta): os.killpg(meta['pid'], signal.SIGKILL)
+                if os.getpgid(meta['pid']) == meta.get('pgid', meta['pid']) == meta['pid'] and alive(meta): os.killpg(meta['pid'], signal.SIGKILL)
             except Exception: pass
             time.sleep(0.2)
-        meta['stoppedAt'] = int(time.time() * 1000)
-        save(i, meta)
+        if alive(meta):
+            print(json.dumps({'error': 'JOB_TERMINATION_UNCONFIRMED', 'job': describe(i)})); sys.exit(0)
+    # Observe the entire group, not just its leader; never signal an unverified survivor.
+    deadline = time.monotonic() + 2
+    while True:
+        members = group_members(meta)
+        if members is not None and not any(member['active'] for member in members):
+            meta['stoppedAt'] = int(time.time() * 1000)
+            save(i, meta)
+            break
+        if time.monotonic() >= deadline:
+            print(json.dumps({'error': 'JOB_TERMINATION_UNCONFIRMED', 'job': describe(i)})); sys.exit(0)
+        if members is not None:
+            known = {(m['pid'], m['startTicks']) for m in meta.get('verifiedMembers', [])}
+            for member in members:
+                if member['active'] and (member['pid'], member['startTicks']) in known:
+                    signal_verified_member(meta, member, signal.SIGKILL)
+        time.sleep(0.1)
     result = {'job': describe(i), 'log': tail(i, data.get('tailChars', 3000))}
 elif op == 'list':
     jobs = []

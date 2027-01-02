@@ -585,3 +585,14 @@ test('Laboratory verifiers inspect the checkout leased to the current Mission', 
   assert.equal(verdict.status, 'passed');
   assert.deepEqual(seen, [fence]);
 });
+
+test('checkout verifier rejects lookalike origins at the correct commit', async () => {
+  const fixture = laboratoryFixture();
+  const verifier = createLaboratoryMissionVerifierTools({ executionAgent: fixture.executionAgent }).find(t => t.name === 'mission_verify_laboratory_checkout');
+  const result = { repository: 'Neuralwiz/nyaninja', commitSha: COMMIT, boundExecutionIdentity: committedBoundIdentity({ missionId: 'mission-lab', taskId: 'checkout' }) };
+  const input = { task: { id: 'checkout', context: { toolArguments: { commitSha: COMMIT } } }, result, resultDigest: digest(result), missionId: 'mission-lab' };
+  for (const [remote, expected] of [['https://github.com/Neuralwiz/nyaninja.git','passed'], ['https://github.com/neuralwiz/NYANINJA','passed'], ['https://evil.example/Neuralwiz/nyaninja.git','failed'], ['https://github.com/Neuralwiz/nyaninja-copy.git','failed'], ['https://github.com/Neuralwiz/nyaninja.git?x=1','failed'], ['https://user@github.com/Neuralwiz/nyaninja.git','failed']]) {
+    fixture.state.remote = remote;
+    assert.equal((await verifier.execute(input)).status, expected, remote);
+  }
+});

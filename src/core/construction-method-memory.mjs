@@ -259,7 +259,7 @@ export function assessConstructionMethodReuse(record, {
     return refuse('CONSTRUCTION_METHOD_ENVIRONMENT_CHANGED');
   }
   const storedAt = Date.parse(record.storedAt ?? '');
-  if (!Number.isFinite(storedAt) || now - storedAt > CONSTRUCTION_METHOD_MAX_AGE_MS) return refuse('CONSTRUCTION_METHOD_STALE');
+  if (!Number.isFinite(now) || !Number.isFinite(storedAt) || storedAt > now || now - storedAt > CONSTRUCTION_METHOD_MAX_AGE_MS) return refuse('CONSTRUCTION_METHOD_STALE');
   const objects = new Set((record.verifiedCases ?? []).map(item => item.object));
   if (objects.size < CONSTRUCTION_METHOD_MIN_CASES) return refuse('CONSTRUCTION_METHOD_INSUFFICIENT_CASES');
   const current = situationFromMeasurement(situation ?? {});
@@ -424,7 +424,7 @@ function measuredSamples(rows) {
           object: output.name,
           lostFeatures,
           coveragePercent,
-          vertices: Number.isFinite(output.vertices) ? output.vertices : requested?.args?.maxVertices ?? null,
+          vertices: Number.isFinite(output.vertices) ? output.vertices : null,
           maxVertices: Number.isFinite(output.tradeoff?.maxVertices) ? output.tradeoff.maxVertices
             : Number.isFinite(requested?.args?.maxVertices) ? requested.args.maxVertices : null,
           preserved: output.featureReport?.preserved === true && lostFeatures.length === 0 && !(coveragePercent != null && coveragePercent < 95),
@@ -438,7 +438,7 @@ function measuredSamples(rows) {
         },
         cost: {
           vertices: Number.isFinite(output.vertices) ? output.vertices : null,
-          elapsedMs: Number.isFinite(output.meshingElapsedMs) ? output.meshingElapsedMs : null
+          elapsedMs: Number.isFinite(output.meshingElapsedMs) && output.meshingElapsedMs > 0 ? output.meshingElapsedMs : null
         }
       });
     }
@@ -588,6 +588,7 @@ export function createConstructionMethodLibrary({ projectMemoryStore, projectId,
       if (record?.schema !== CONSTRUCTION_METHOD_SCHEMA) fail('CONSTRUCTION_METHOD_INVALID');
       if (!SHA256.test(record.evidenceDigest ?? '') || digestValue(evidenceBody(record)) !== record.evidenceDigest ||
           digestValue(identityBody(record)) !== record.identity) fail('CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
+      if (revoked.has(record.identity)) fail('CONSTRUCTION_METHOD_REVOKED');
       await persist(record, 'stored');
       methods.set(record.identity, record);
       return record;

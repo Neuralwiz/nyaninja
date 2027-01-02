@@ -14,7 +14,7 @@ import { buildActProgram, buildScopedBrowserProgram, buildTabsProgram, MAX_BROWS
 import {
   COMPUTER_OBSERVE_SCRIPT, CONTAINER_FILE_SCRIPT, EXECUTION_CAPACITY_SCRIPT, MAX_DOWNLOAD_BYTES, MAX_RUNNING_JOBS, MAX_UPLOAD_BYTES, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER,
   TERMINAL_SESSION_WRAPPER, readHeadTail, redactTerminalOutput, terminalText, validateJobInput, validateTerminalBatchInput,
-  validateTerminalCwd
+  runTerminalGroup, validateTerminalCwd
 } from "./terminal-session.mjs";
 import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
 import { isContainerReadPath, isContainerWritePath } from "./workspace-artifact-bus.mjs";
@@ -514,15 +514,9 @@ export class NyaNinjaExecutionAgent extends Agent {
     const execution = this.terminalQueue.then(async () => {
       const container = await this.ensureContainer();
       const explicitCwd = validated.cwd === "/workspace" ? "" : validated.cwd;
-      const process = await container.exec([
-        "setsid", "timeout", "--signal=TERM", "--kill-after=5", String(validated.timeoutSeconds),
-        "bash", "-lc", TERMINAL_SESSION_WRAPPER, "nyaninja", validated.command, explicitCwd
-      ], { cwd: validated.cwd });
-      const [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
-        readHeadTail(process.stdout, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
-        readHeadTail(process.stderr, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
-        process.exitCode
-      ]);
+      const [stdoutCaptured, stderrCaptured, exitCode] = await runTerminalGroup(
+        container, ["bash", "-lc", TERMINAL_SESSION_WRAPPER, "nyaninja", validated.command, explicitCwd],
+        validated.timeoutSeconds, { cwd: validated.cwd }, null, readHeadTail, MAX_TERMINAL_OUTPUT_BYTES);
       let sessionCwd = null;
       try {
         const probe = await container.exec(["bash", "-c", 'cat "${NYANINJA_STATE:-/root/.nyaninja}/session/cwd"'], { cwd: "/workspace" });
@@ -910,24 +904,19 @@ export class NyaNinjaExecutionAgent extends Agent {
     };
   }
 
-  async terminateProcessGroup(container, pid) {
-    if (!Number.isSafeInteger(pid) || pid < 1) return;
-    // Commands are launched in a dedicated session; signal the whole process group,
-    // not only the timeout/bash parent returned by container.exec().
-    try { await container.exec(["kill", "-TERM", "--", "-" + pid], { cwd: "/workspace" }); } catch {}
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    try { await container.exec(["kill", "-KILL", "--", "-" + pid], { cwd: "/workspace" }); } catch {}
-  }
-
   async ensureContainer() {
     const container = this.ctx.container;
     if (!container) throw new Error("NYANINJA_LINUX_CONTAINER_NOT_CONFIGURED");
     if (!container.running) {
       const snapshot = snapshotRecord(await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY));
+      const instance = this.env?.NYANINJA_EXECUTION_INSTANCE ?? "standard-2";
+      if (!["standard-2", "standard-3", "standard-4"].includes(instance)) {
+        throw new Error("NYANINJA_EXECUTION_INSTANCE_INVALID");
+      }
       const common = {
         entrypoint: ["sleep", "infinity"],
         enableInternet: true,
-        instance: "standard-2"
+        instance
       };
       let restoredFromSnapshot = false;
       if (snapshot?.id) {
@@ -1158,8 +1147,7 @@ export class NyaNinjaExecutionAgent extends Agent {
           readHeadTail, terminalText, maxOutputBytes: MAX_TERMINAL_OUTPUT_BYTES,
           maxParallelism: Math.max(1, shellBudget.maxParallelism),
           signal: guard.signal,
-          assertCurrent: guard.assertCurrent,
-          terminateProcessGroup: (pid) => this.terminateProcessGroup(container, pid)
+          assertCurrent: guard.assertCurrent
         });
       await guard.assertCurrent();
       return {
@@ -1193,32 +1181,13 @@ export class NyaNinjaExecutionAgent extends Agent {
     const execEnv = injectedSecretNames.length > 0
       ? { ...injectedSecretEnv, NYANINJA_EPHEMERAL_ENV_NAMES: injectedSecretNames.join("|") }
       : undefined;
-    let process;
-    try {
-      process = await container.exec([
-      "setsid", "timeout", "--signal=TERM", "--kill-after=5", String(timeoutSeconds),
-      ...(session ? ["bash", "-lc", TERMINAL_SESSION_WRAPPER, "nyaninja", command, explicitCwd] : ["bash", "-lc", command])
-    ], { cwd, ...(execEnv ? { env: execEnv } : {}), signal: guard.signal });
-    } catch (error) {
-      guard.close();
-      throw error;
-    }
-    const onFenceAbort = () => {
-      try { process.kill(9); } catch {}
-      void this.terminateProcessGroup(container, process.pid);
-    };
-    guard.signal.addEventListener("abort", onFenceAbort, { once: true });
-    if (guard.signal.aborted) onFenceAbort();
     let stdoutCaptured, stderrCaptured, exitCode;
     try {
-      [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
-        readHeadTail(process.stdout, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
-        readHeadTail(process.stderr, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
-        process.exitCode
-      ]);
+      [stdoutCaptured, stderrCaptured, exitCode] = await runTerminalGroup(
+        container, session ? ["bash", "-lc", TERMINAL_SESSION_WRAPPER, "nyaninja", command, explicitCwd] : ["bash", "-lc", command],
+        timeoutSeconds, { cwd, ...(execEnv ? { env: execEnv } : {}) }, guard.signal, readHeadTail, MAX_TERMINAL_OUTPUT_BYTES);
       await guard.assertCurrent();
     } catch (error) {
-      guard.signal.removeEventListener("abort", onFenceAbort);
       guard.close();
       throw error;
     }
@@ -1286,7 +1255,6 @@ export class NyaNinjaExecutionAgent extends Agent {
     }
     try { await guard.assertCurrent(); }
     finally {
-      guard.signal.removeEventListener("abort", onFenceAbort);
       guard.close();
     }
     return {

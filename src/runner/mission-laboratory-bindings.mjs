@@ -220,7 +220,10 @@ function acceptanceDigest(inspected) {
 }
 
 function remoteMatches(remote) {
-  return typeof remote === 'string' && remote.toLowerCase().includes(PRODUCT_REPOSITORY.toLowerCase());
+  return typeof remote === 'string' && [
+    'https://github.com/' + PRODUCT_REPOSITORY,
+    'https://github.com/' + PRODUCT_REPOSITORY + '.git'
+  ].some(expected => remote.toLowerCase() === expected.toLowerCase());
 }
 
 function scopedWrite(path, allowedWritePaths) {

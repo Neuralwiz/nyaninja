@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { Readable } from 'node:stream';
 import { executeReadOnlyTerminalBatch } from '../src/runner/terminal-batch-executor.mjs';
 import { validateTerminalBatchInput, readHeadTail, terminalText } from '../src/runner/terminal-session.mjs';
 
@@ -40,7 +42,13 @@ test('terminal batch runs independent allowlisted diagnostics concurrently on on
   assert.equal(result.status, 'completed');
   assert.equal(result.commandCount, 6);
   assert.deepEqual(result.commands.map(item => item.id), ['status', 'search', 'version', 'python', 'files', 'root']);
-  assert.ok(calls.every(call => call.argv[0] === 'setsid' && call.argv[1] === 'timeout' && !call.argv.includes('bash')));
+  for (const [i, call] of calls.entries()) {
+    const item = request.commands[i];
+    assert.deepEqual(call.argv.slice(0, 3), ['python3', '-I', '-c']);
+    assert.deepEqual(call.argv.slice(4), [
+      String(item.timeoutSeconds), item.executable, ...item.argv]);
+    assert.equal(call.options.cwd, item.cwd);
+  }
   assert.equal(result.commands[0].success, true);
 });
 
@@ -78,4 +86,61 @@ test('one failed terminal diagnostic remains isolated while sibling diagnostics 
   assert.equal(result.status, 'partial');
   assert.equal(result.commands.find(item => item.id === 'ok').success, true);
   assert.equal(result.commands.find(item => item.id === 'bad').errorCode, 'CONTAINER_COMMAND_UNAVAILABLE');
+});
+
+const localSessionAvailable = process.platform === 'linux' && spawnSync('python3', ['--version']).status === 0;
+
+test('real batch retains nonzero exit status with detached transport', { skip: !localSessionAvailable }, async () => {
+  const request = validateTerminalBatchInput({ commands: [
+    { id: 'ok', command: 'pwd' },
+    { id: 'bad', command: 'ls nyaninja-regression-nonexistent-directory' }
+  ] });
+  const result = await executeReadOnlyTerminalBatch({
+    container: {
+      exec: async argv => {
+        // Transport and command must own distinct sessions.
+        const child = spawn(argv[0], argv.slice(1), { detached: true, cwd: process.cwd(), stdio: ['ignore', 'pipe', 'pipe'] });
+        return { stdout: Readable.toWeb(child.stdout), stderr: Readable.toWeb(child.stderr),
+          exitCode: new Promise((resolve, reject) => {
+            child.once('error', reject);
+            child.once('close', resolve);
+          }) };
+      }
+    },
+    commands: request.commands, readHeadTail, terminalText, maxOutputBytes: 40_000
+  });
+  assert.equal(result.status, 'partial');
+  assert.equal(result.commands[0].exitCode, 0);
+  assert.equal(result.commands[1].success, false);
+  assert.equal(result.commands[1].exitCode, 2);
+  assert.match(result.commands[1].stderr, /nyaninja-regression-nonexistent-directory/);
+});
+
+test('fence cancellation waits for TERM-resistant descendants after leader exit', { skip: !localSessionAvailable, timeout: 10000 }, async () => {
+  const controller = new AbortController();
+  let descendant, transport;
+  const container = {
+    async exec(argv) {
+      transport = spawn(argv[0], argv.slice(1), { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      transport.stdout.once('data', data => {
+        descendant = Number(data.toString().trim());
+        controller.abort();
+      });
+      return {
+        kill: sig => transport.kill(sig),
+        stdout: Readable.toWeb(transport.stdout), stderr: Readable.toWeb(transport.stderr),
+        exitCode: new Promise(resolve => transport.once('exit', resolve))
+      };
+    }
+  };
+  const result = await executeReadOnlyTerminalBatch({
+    container, signal: controller.signal, readHeadTail, terminalText, maxOutputBytes: 40000,
+    commands: [{ id: 'group', executable: 'bash', argv: ['-c',
+      '(trap "" TERM; echo "$BASHPID"; exec sleep 7) & wait'], timeoutSeconds: 8 }]
+  });
+  assert.equal(result.commands[0].errorCode, 'MISSION_RUN_FENCE_REJECTED');
+  assert.equal(transport.exitCode, 143);
+  assert.ok(descendant > 1 && descendant !== transport.pid);
+  const state = spawnSync('ps', ['-o', 'stat=', '-p', String(descendant)], { encoding: 'utf8' });
+  assert.ok(state.status === 1 || (state.status === 0 && /^Z/.test(state.stdout)));
 });

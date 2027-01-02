@@ -27,12 +27,16 @@ const projectList = {
   inputSchema: { type: 'object', properties: {}, additionalProperties: false }
 };
 
+function scopeForTool(tool) {
+  return tool === 'nyaninja.terminal.execute' ? 'terminal.execute'
+    : tool === 'nyaninja.computer.observe' ? 'computer.observe'
+    : ['nyaninja.missions.list', 'nyaninja.replay', 'nyaninja.mirror'].includes(tool) ? 'mission.read' : 'workspace.read';
+}
+
 async function workspaceCall(env, props, tool, args, forward, deny, id) {
   const { workspaceId, sessionId, grantToken } = props;
   const listing = tool === projectList.name;
-  const scope = tool === 'nyaninja.terminal.execute' ? 'terminal.execute'
-    : tool === 'nyaninja.computer.observe' ? 'computer.observe'
-    : ['nyaninja.missions.list', 'nyaninja.replay', 'nyaninja.mirror'].includes(tool) ? 'mission.read' : 'workspace.read';
+  const scope = scopeForTool(tool);
   const projectId = listing ? null : args.projectId;
   try {
     const workspace = coordinator(env, ownerWorkspaceCoordinatorName(workspaceId));
@@ -69,7 +73,7 @@ function describeBoundRead(tool, workspace) {
     ...schema.properties,
     projectId: {
       type: 'string', pattern: '^[a-f0-9]{32}$',
-      description: workspace ? 'Use nyaninja.projects.list or nyaninja.workspace.list without arguments to discover project IDs.' : 'Omit to use the project approved during OAuth.'
+      description: workspace ? 'Omit only when the workspace has one authorized project. For multiple projects, use nyaninja.workspace.list without arguments to discover project IDs and pass the intended ID.' : 'Omit to use the project approved during OAuth.'
     }
   };
   if (schema.required.includes('missionId')) {
@@ -80,7 +84,7 @@ function describeBoundRead(tool, workspace) {
     annotations: { ...tool.annotations, readOnlyHint: !['nyaninja.chat', 'nyaninja.terminal.execute'].includes(tool.name) },
     inputSchema: {
       ...schema, properties,
-      required: workspace && tool.name !== 'nyaninja.workspace.list' ? schema.required : schema.required.filter(key => key !== 'projectId')
+      required: schema.required.filter(key => key !== 'projectId')
     }
   };
 }
@@ -145,10 +149,10 @@ export function createOAuthMcpHandler({ dispatch }) {
         return json({ error: 'MCP_INVALID_JSON' }, 400);
       }
 
-      const deny = message => json({
+      const deny = (message, data = undefined) => json({
         jsonrpc: '2.0',
         id: body?.id ?? null,
-        error: { code: -32001, message }
+        error: { code: -32001, message, ...(data === undefined ? {} : { data }) }
       });
 
       if (body?.jsonrpc !== '2.0') {
@@ -176,6 +180,26 @@ export function createOAuthMcpHandler({ dispatch }) {
         }
         // Explicit mismatches must still be rejected by the policy.
         const args = { projectId: auth.props.projectId, ...supplied };
+
+        // A global consent binds a workspace, not a mutable active-project pointer.
+        // Resolve an omitted target only when there is exactly one authorized project.
+        // Explicit invalid or foreign targets still reach the existing rejection path.
+        if (workspace && !Object.hasOwn(supplied ?? {}, 'projectId')) {
+          if (!filterOAuthMcpTools([{ name: tool }], auth).length) return deny('MCP_TOOL_NOT_AUTHORIZED');
+          try {
+            const { workspaceId, sessionId, grantToken } = auth.props;
+            const target = await coordinator(env, ownerWorkspaceCoordinatorName(workspaceId))
+              .resolveMcpWorkspaceTarget({ workspaceId, sessionId, grantToken, scope: scopeForTool(tool), projectId: null });
+            if (!Array.isArray(target?.projects)) return deny('MCP_WORKSPACE_ACCESS_DENIED');
+            if (target.projects.length !== 1) {
+              return deny('MCP_PROJECT_BINDING_REQUIRED', {
+                hint: 'Use nyaninja.workspace.list without arguments and pass the intended projectId.',
+                projects: target.projects.map(({ projectId, title }) => ({ projectId, title }))
+              });
+            }
+            args.projectId = target.projects[0].projectId;
+          } catch { return deny('MCP_WORKSPACE_CALL_FAILED'); }
+        }
 
         if (['nyaninja.replay', 'nyaninja.mirror'].includes(tool) &&
             (typeof args?.missionId !== 'string' ||

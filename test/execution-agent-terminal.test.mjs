@@ -15,7 +15,7 @@ const { NyaNinjaExecutionAgent } = await import('../src/runner/nyaninja-executio
 const usable = process.platform !== 'win32' && spawnSync('python3', ['--version']).status === 0 && spawnSync('timeout', ['--version']).status === 0;
 const npmUsable = usable && spawnSync('npm', ['--version']).status === 0;
 
-function localComputer() {
+function localComputer({ detachTransport = false } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'nyaninja-computer-'));
   const workspace = path.join(root, 'workspace');
   mkdirSync(workspace, { recursive: true });
@@ -30,7 +30,7 @@ function localComputer() {
     async exec(argv, { cwd, stdin } = {}) {
       const mappedArgv = argv.map(arg => typeof arg === 'string' ? arg.replaceAll('/workspace', workspace) : arg);
       const mappedCwd = !cwd || cwd === '/workspace' ? workspace : cwd.startsWith('/workspace/') ? workspace + cwd.slice('/workspace'.length) : cwd;
-      const child = spawn(mappedArgv[0], mappedArgv.slice(1), { cwd: mappedCwd, env });
+      const child = spawn(mappedArgv[0], mappedArgv.slice(1), { cwd: mappedCwd, env, detached: detachTransport && mappedArgv[0] === 'python3' });
       if (stdin) {
         const reader = stdin.getReader();
         const chunks = [];
@@ -429,4 +429,43 @@ test('delegated strict shell preserves exported variables with no ephemeral name
   assert.doesNotMatch(first.stderr.text, /unbound variable/);
   const read = await agent.executeDelegatedTerminal({ command: 'printf %s "$NN_STRICT_SESSION"' });
   assert.equal(read.stdout.text, 'restored');
+});
+
+test('configured execution profile is passed to snapshot restore without discarding recovery', async t => {
+  const { agent, root } = localComputer();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const key = 'nyaninja:terminal:snapshot:v1';
+  const snapshot = { schema: 'nyaninja/linux-container-snapshot/v1', id: 'profile-restore', imageIdentity: null };
+  await agent.ctx.storage.put(key, snapshot);
+  agent.ctx.container.running = false;
+  agent.env.NYANINJA_EXECUTION_INSTANCE = 'standard-4';
+  const attempts = [];
+  agent.ctx.container.start = async options => { attempts.push(options); throw new Error('capacity'); };
+  await assert.rejects(agent.ensureContainer(), /SNAPSHOT_RESTORE_UNCONFIRMED/);
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].instance, 'standard-4');
+  assert.equal(attempts[0].containerSnapshot.id, snapshot.id);
+  assert.deepEqual(await agent.ctx.storage.get(key), snapshot);
+  agent.env.NYANINJA_EXECUTION_INSTANCE = 'invalid';
+  await assert.rejects(agent.ensureContainer(), /NYANINJA_EXECUTION_INSTANCE_INVALID/);
+  assert.equal(attempts.length, 1);
+});
+
+
+test('delegated terminal preserves nonzero process status and timeout across session saves', { skip: !usable }, async t => {
+  const { agent, root } = localComputer({ detachTransport: true });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const [command, expected, timeoutSeconds] of [
+    ['true', 0, 10],
+    ['false', 1, 10],
+    ['export NN_EXIT_PROBE=retained; exit 7', 7, 10],
+    ["sh -c 'exit 13'", 13, 10],
+    ['sleep 5', 124, 1]
+  ]) {
+    const result = await agent.executeDelegatedTerminal({ command, timeoutSeconds });
+    assert.equal(result.exitCode, expected, command);
+  }
+  const read = await agent.executeDelegatedTerminal({ command: 'printf %s "$NN_EXIT_PROBE"' });
+  assert.equal(read.exitCode, 0);
+  assert.equal(read.stdout.text, 'retained');
 });

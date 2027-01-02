@@ -26,6 +26,10 @@ test('workflow, policy and release-gate changes stay needs_human', () => {
     ['.github/workflows/ci.yml'],
     ['src/policy/write-scope.mjs'],
     ['scripts/await-github-ci.mjs'],
+    ['scripts/release-evidence.mjs'],
+    ['scripts/nyaninja-verify.mjs'],
+    ['src/proof/inspect-bundle.mjs'],
+    ['src/proof/sign-bundle.mjs'],
     ['AGENTS.md'],
     ['wrangler.jsonc']
   ]) {

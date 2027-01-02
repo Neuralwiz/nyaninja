@@ -10,8 +10,8 @@ test('capture failure terminates diagnostic process group', async () => {
     terminalText: () => '', maxOutputBytes:1024,
     terminateProcessGroup: async pid => groups.push(pid)
   });
-  assert.deepEqual(killed,[9]);
-  assert.deepEqual(groups,[123]);
+  assert.deepEqual(killed,[15]);
+  assert.deepEqual(groups,[]);
   assert.equal(result.failedCount,1);
   assert.equal(result.status,'partial');
 });

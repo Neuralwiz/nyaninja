@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
+import { laboratoryReuseBenefit } from '../core/computational-continuity.mjs';
 import { classifyEvidenceLayers } from './evidence-layers.mjs';
 import { selectActiveResearchExperiment } from './active-experiment-selection.mjs';
 import { summarizePredictionCalibration } from './prediction-calibration.mjs';
@@ -706,7 +707,7 @@ export function createCognitiveSkillEngine({
   }
 
   function acquiredCapabilityApplicable(experience, query) {
-    if (experience?.eligible !== true || experience.authority !== 'reference_only' ||
+    if (experience?.eligible !== true || !HASH.test(experience.verificationDigest ?? '') || experience.authority !== 'reference_only' ||
         experience.grantsPermission !== false || experience.revoked === true) return false;
     const text = String(query ?? '');
     if (experience.name && text.toLowerCase().includes(String(experience.name).toLowerCase())) return true;
@@ -714,7 +715,7 @@ export function createCognitiveSkillEngine({
   }
 
   function laboratoryReuseApplicable(experience, query) {
-    if (experience?.eligible !== true || experience.authority !== 'reference_only' ||
+    if (experience?.eligible !== true || !laboratoryReuseBenefit(experience).measuredBenefit || experience.authority !== 'reference_only' ||
         experience.grantsPermission !== false) return false;
     return /\b(?:laboratory|reuse|project_build|install|restore|continuity|laboratorium|återanvänd)\b/i.test(String(query ?? ''));
   }
@@ -732,7 +733,7 @@ export function createCognitiveSkillEngine({
         experience.independentVerification?.independent !== true) {
       fail('LABORATORY_REUSE_UNVERIFIED');
     }
-    if (!(experience.cacheHits > 0) || experience.measuredBenefit !== true) {
+    if (!laboratoryReuseBenefit(experience).eligible || experience.measuredBenefit !== true) {
       fail('LABORATORY_REUSE_BENEFIT_UNPROVEN');
     }
     const recorded = Object.freeze({
