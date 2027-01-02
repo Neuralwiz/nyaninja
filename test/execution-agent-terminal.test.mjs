@@ -430,3 +430,23 @@ test('delegated strict shell preserves exported variables with no ephemeral name
   const read = await agent.executeDelegatedTerminal({ command: 'printf %s "$NN_STRICT_SESSION"' });
   assert.equal(read.stdout.text, 'restored');
 });
+
+test('configured execution profile is passed to snapshot restore without discarding recovery', async t => {
+  const { agent, root } = localComputer();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const key = 'nyaninja:terminal:snapshot:v1';
+  const snapshot = { schema: 'nyaninja/linux-container-snapshot/v1', id: 'profile-restore', imageIdentity: null };
+  await agent.ctx.storage.put(key, snapshot);
+  agent.ctx.container.running = false;
+  agent.env.NYANINJA_EXECUTION_INSTANCE = 'standard-4';
+  const attempts = [];
+  agent.ctx.container.start = async options => { attempts.push(options); throw new Error('capacity'); };
+  await assert.rejects(agent.ensureContainer(), /SNAPSHOT_RESTORE_UNCONFIRMED/);
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].instance, 'standard-4');
+  assert.equal(attempts[0].containerSnapshot.id, snapshot.id);
+  assert.deepEqual(await agent.ctx.storage.get(key), snapshot);
+  agent.env.NYANINJA_EXECUTION_INSTANCE = 'invalid';
+  await assert.rejects(agent.ensureContainer(), /NYANINJA_EXECUTION_INSTANCE_INVALID/);
+  assert.equal(attempts.length, 1);
+});

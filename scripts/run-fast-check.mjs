@@ -31,6 +31,17 @@ function changedFiles(base, head) {
 
 export function runFastCheck({ base = '', head = 'HEAD', files = null } = {}) {
   const started = Date.now();
+  if (base) {
+    try {
+      const resolve = ref => execFileSync('git', ['rev-parse', '--verify', ref + '^{commit}'], { encoding: 'utf8' }).trim();
+      const expected = resolve(head || 'HEAD');
+      const actual = resolve('HEAD');
+      const dirty = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { encoding: 'utf8' });
+      if (expected !== actual || dirty || files !== null) throw new Error('FAST_CHECK_REVISION_MISMATCH_OR_DIRTY');
+    } catch (error) {
+      return { schema: 'nyaninja/fast-check/v1', status: 'failed', durationMs: Date.now() - started, changedFiles: [], steps: [{ name: 'revision-binding', status: 'failed' }], output: error.message };
+    }
+  }
   const changed = files ?? changedFiles(base, head);
   const scope = classifyVerificationScope(changed);
   const steps = [];

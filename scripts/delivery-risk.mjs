@@ -13,7 +13,8 @@ const HIGH_RISK = Object.freeze([
   { id: 'workflow', pattern: /^\.github\//, reason: 'CI_OR_DELIVERY_WORKFLOW' },
   { id: 'security_policy', pattern: /^(?:SECURITY\.md|src\/policy\/)/, reason: 'SECURITY_OR_WRITE_POLICY' },
   { id: 'production_config', pattern: /^(?:wrangler\.jsonc|container\/)/, reason: 'PRODUCTION_RUNTIME_CONFIG' },
-  { id: 'release_gate', pattern: /^scripts\/(?:await-github-ci|deploy|wrangler-deploy|delivery-risk|deliver-change|verification-scope|classify-verification)\.mjs$/, reason: 'RELEASE_OR_MERGE_GATE' },
+  { id: 'release_gate', pattern: /^scripts\/(?:await-github-ci|deploy|wrangler-deploy|delivery-risk|deliver-change|release-evidence|nyaninja-verify|verification-scope|classify-verification)\.mjs$/, reason: 'RELEASE_OR_MERGE_GATE' },
+  { id: 'proof_trust', pattern: /^src\/proof\//, reason: 'PROOF_TRUST_BOUNDARY' },
   { id: 'governance_contract', pattern: /^(?:AGENTS\.md|docs\/architecture\/(?:branch-governance|development-fast-lane)\.md|docs\/operations\/production-worker\.md)$/, reason: 'GOVERNANCE_CONTRACT' },
   { id: 'secrets', pattern: /(?:^|\/)(?:\.env|\.dev\.vars|secrets?)/i, reason: 'SECRET_MATERIAL' }
 ]);
