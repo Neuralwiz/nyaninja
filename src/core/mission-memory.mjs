@@ -7,6 +7,9 @@ import { composeCognitiveDeltaFromReceipts, formatCognitiveDelta } from './cogni
 import { constructionProductUnderstanding, formatConstructionObservation, formatConstructionProductUnderstanding } from './construction-finish-guard.mjs';
 import { analyzeMissionTrajectory, formatMissionTrajectory } from './mission-trajectory.mjs';
 import { composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
+import { compactContextSegments } from './incremental-context.mjs';
+
+const receiptSegmentCache = new Map();
 
 /**
  * Working memory for long agent missions (80–100 steps).
@@ -220,6 +223,29 @@ export function missionBrief(memory, receipts, {
         (row.kind === 'mission' && ['mission.task_completed', 'mission.task_reverified'].includes(row.name))))
     .slice(-80);
   const evidence = [...historical, ...(Array.isArray(receipts) ? receipts : [])];
+  compactContextSegments(evidence.map((receipt, index) => ({
+    id: String(receipt?.id ?? 'receipt-' + index),
+    digest: typeof receipt?.hash === 'string' ? receipt.hash : String(receipt?.id ?? index),
+    revision: Number.isSafeInteger(receipt?.seq) ? receipt.seq : index + 1,
+    dependencies: workspaceRevision != null ? [{ id: 'workspace', revision: workspaceRevision }] : [],
+    text: String(receipt?.name ?? ''),
+    status: 'active',
+    rendered: String(receipt?.id ?? '') + ' ' + String(receipt?.name ?? '')
+  })), {
+    previous: [...receiptSegmentCache.values()],
+    changedIds: evidence.filter(receipt => {
+      const cached = receiptSegmentCache.get(String(receipt?.id ?? ''));
+      return !cached || cached.digest !== receipt?.hash;
+    }).map(receipt => String(receipt?.id ?? '')),
+    goal: memory?.goal ?? ''
+  });
+  for (const receipt of evidence) {
+    if (receipt?.id) receiptSegmentCache.set(receipt.id, {
+      id: receipt.id, digest: receipt.hash ?? receipt.id, revision: receipt.seq ?? 1,
+      dependencies: workspaceRevision != null ? [{ id: 'workspace', revision: workspaceRevision }] : [],
+      rendered: receipt.id + ' ' + receipt.name, status: 'active'
+    });
+  }
   return [
     'MISSION BRIEF — the conversation was compacted (' + reason + '). This brief, the owner messages above and the latest tool results below are your full working context. ' +
       'Receipts listed here record observed outcomes, including failures and blocked actions. Do not treat failed or partial reads as completed work. Revalidate observations when the revision changes; continue from the next open plan step.',

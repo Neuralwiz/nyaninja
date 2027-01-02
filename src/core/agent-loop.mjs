@@ -25,6 +25,7 @@ import { isSourceInspectToolAllowed } from './source-inspect-allowlist.mjs';
 import { projectNegativeKnowledge, strategyBlockedByNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 import { argumentFingerprint } from './capability-experience.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,formatCurrentPlanState,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
+import {compactContextSegments} from './incremental-context.mjs';
 import { createAgentRunBudget } from './agent-run-budget.mjs';
 import { createAgentCheckpointController, restoreAgentCheckpoint, checkpointMessages } from './agent-checkpoint-runtime.mjs';
 import { evidenceCompletionDecision, finishGuardDecision } from './agent-completion-guards.mjs';
@@ -241,7 +242,7 @@ function compactNamedFileEvidence(message,limit) {
  return message.content.length>limit?{...message,content:message.content.slice(0,limit)+'…[compacted]'}:message;
 }
 function compactOutboundHistory(messages,{baseLength,lastStepStart,latestLimit,olderLimit,windowTools=false,stableForms=null}) {
- return messages.map((message,index)=>{
+ const compacted=messages.map((message,index)=>{
   const latest=index>=lastStepStart;
   const limit=windowTools&&!latest?olderLimit:latestLimit;
   if(index<baseLength)return compactNamedFileEvidence(message,latestLimit);
@@ -252,14 +253,26 @@ function compactOutboundHistory(messages,{baseLength,lastStepStart,latestLimit,o
    if(prior&&typeof prior.content==='string'&&limit>=prior.limit){
     return prior.content===message.content?message:{...message,content:prior.content};
    }
-   const compacted=compactNamedFileEvidence(compactToolMessage(message,limit),limit);
-   const content=typeof compacted.content==='string'?compacted.content:message.content;
+   const compactedMessage=compactNamedFileEvidence(compactToolMessage(message,limit),limit);
+   const content=typeof compactedMessage.content==='string'?compactedMessage.content:message.content;
    stableForms.set(message.toolCallId,{limit,content});
-   return compacted;
+   return compactedMessage;
   }
   if(!windowTools)return compactNamedFileEvidence(compactToolMessage(message,latestLimit),latestLimit);
   return compactNamedFileEvidence(compactToolMessage(message,limit),limit);
  });
+ if(stableForms){
+  compactContextSegments(compacted.map((message,index)=>({
+   id:'outbound:'+index,
+   digest:typeof message?.content==='string'?digest(message.content):digest(canonicalJson(message??null)),
+   revision:index+1,
+   dependencies:[],
+   text:typeof message?.content==='string'?message.content.slice(0,240):'',
+   rendered:typeof message?.content==='string'?message.content:'',
+   status:'active'
+  })),{previous:[],changedIds:[],maxChars:Number.MAX_SAFE_INTEGER});
+ }
+ return compacted;
 }
 /**
  * Provider-neutral think → tool → verify → continue loop.
