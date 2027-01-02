@@ -89,7 +89,9 @@ test('chat wires Linux, browser and user-only handoff tools without exposing Liv
 
 test('CI installs runtime dependencies before validating the Cloudflare Worker bundle', async () => {
   const workflow = await read('../.github/workflows/ci.yml');
-  assert.match(workflow, /npm install --(?:prefer-offline )?--no-audit --no-fund/);
+  assert.equal((workflow.match(/run: npm ci --prefer-offline --no-audit --no-fund/g) ?? []).length, 2);
+  assert.doesNotMatch(workflow, /run: npm install --prefer-offline --no-audit --no-fund/);
+  assert.match(workflow, /git status --porcelain --untracked-files=all/);
 });
 
 

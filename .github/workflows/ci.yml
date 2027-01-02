@@ -41,7 +41,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-npm-
       - name: Install project dependencies
-        run: npm install --prefer-offline --no-audit --no-fund
+        run: npm ci --prefer-offline --no-audit --no-fund
       - name: Install Chromium when the artifact proof is in scope
         run: |
           npm install --prefix "$RUNNER_TEMP/nyaninja-playwright" --no-save --no-audit --no-fund playwright@1.65.2
@@ -58,6 +58,7 @@ jobs:
           elif [ "${{ github.event_name }}" = "push" ]; then
             BASE="${{ github.event.before }}"
           fi
+          git status --porcelain --untracked-files=all
           node scripts/run-fast-check.mjs --base "$BASE" --head "${{ github.sha }}"
 
   verify:
@@ -80,7 +81,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-npm-
       - name: Install project dependencies
-        run: npm install --prefer-offline --no-audit --no-fund
+        run: npm ci --prefer-offline --no-audit --no-fund
       - name: Classify verification from the changed files
         id: scope
         run: |
