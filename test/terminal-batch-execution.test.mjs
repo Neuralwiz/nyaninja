@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { Readable } from 'node:stream';
 import { executeReadOnlyTerminalBatch } from '../src/runner/terminal-batch-executor.mjs';
 import { validateTerminalBatchInput, readHeadTail, terminalText } from '../src/runner/terminal-session.mjs';
 
@@ -40,7 +42,12 @@ test('terminal batch runs independent allowlisted diagnostics concurrently on on
   assert.equal(result.status, 'completed');
   assert.equal(result.commandCount, 6);
   assert.deepEqual(result.commands.map(item => item.id), ['status', 'search', 'version', 'python', 'files', 'root']);
-  assert.ok(calls.every(call => call.argv[0] === 'setsid' && call.argv[1] === 'timeout' && !call.argv.includes('bash')));
+  for (const [i, call] of calls.entries()) {
+    const item = request.commands[i];
+    assert.deepEqual(call.argv, ['setsid', '--wait', 'timeout', '--signal=TERM', '--kill-after=2',
+      String(item.timeoutSeconds), item.executable, ...item.argv]);
+    assert.equal(call.options.cwd, item.cwd);
+  }
   assert.equal(result.commands[0].success, true);
 });
 
@@ -78,4 +85,34 @@ test('one failed terminal diagnostic remains isolated while sibling diagnostics 
   assert.equal(result.status, 'partial');
   assert.equal(result.commands.find(item => item.id === 'ok').success, true);
   assert.equal(result.commands.find(item => item.id === 'bad').errorCode, 'CONTAINER_COMMAND_UNAVAILABLE');
+});
+
+const localSessionAvailable = process.platform === 'linux' &&
+  spawnSync('setsid', ['--version']).status === 0 &&
+  spawnSync('timeout', ['--version']).status === 0;
+
+test('real batch retains nonzero exit status even when setsid forks', { skip: !localSessionAvailable }, async () => {
+  const request = validateTerminalBatchInput({ commands: [
+    { id: 'ok', command: 'pwd' },
+    { id: 'bad', command: 'ls nyaninja-regression-nonexistent-directory' }
+  ] });
+  const result = await executeReadOnlyTerminalBatch({
+    container: {
+      exec: async argv => {
+        // Make setsid itself a process group leader, forcing it to fork.
+        const child = spawn(argv[0], argv.slice(1), { detached: true, cwd: process.cwd(), stdio: ['ignore', 'pipe', 'pipe'] });
+        return { stdout: Readable.toWeb(child.stdout), stderr: Readable.toWeb(child.stderr),
+          exitCode: new Promise((resolve, reject) => {
+            child.once('error', reject);
+            child.once('close', resolve);
+          }) };
+      }
+    },
+    commands: request.commands, readHeadTail, terminalText, maxOutputBytes: 40_000
+  });
+  assert.equal(result.status, 'partial');
+  assert.equal(result.commands[0].exitCode, 0);
+  assert.equal(result.commands[1].success, false);
+  assert.equal(result.commands[1].exitCode, 2);
+  assert.match(result.commands[1].stderr, /nyaninja-regression-nonexistent-directory/);
 });
