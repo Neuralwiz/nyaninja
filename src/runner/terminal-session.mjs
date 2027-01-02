@@ -96,6 +96,26 @@ def group_members(meta):
         except (FileNotFoundError, ProcessLookupError): continue
         except (OSError, ValueError, IndexError): return None
     return members
+def signal_verified_member(meta, member, sig):
+    # Caller must supply a previously authenticated member, not merely a matching group number.
+    if not hasattr(os, 'pidfd_open') or not hasattr(signal, 'pidfd_send_signal'):
+        return False
+    pid = member.get('pid')
+    if not isinstance(pid, int) or pid < 1 or not member.get('startTicks'):
+        return False
+    fd = None
+    try:
+        fd = os.pidfd_open(pid)
+        with open('/proc/%d/stat' % pid) as f: fields = f.read().rsplit(')', 1)[1].strip().split()
+        if (fields[0] in ('Z', 'X', 'x') or fields[19] != member['startTicks']
+                or int(fields[2]) != meta.get('pgid') or int(fields[3]) != meta.get('sid')):
+            return False
+        signal.pidfd_send_signal(fd, sig)
+        return True
+    except (OSError, ValueError, IndexError):
+        return False
+    finally:
+        if fd is not None: os.close(fd)
 def exit_code(i):
     try:
         with open(path(i, '.exit')) as f: return int(f.read().strip())
