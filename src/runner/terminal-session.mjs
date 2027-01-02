@@ -78,7 +78,7 @@ def alive(meta):
         with open('/proc/%d/stat' % pid) as f: fields = f.read().rsplit(')', 1)[1].strip().split()
         if not fields or fields[0] == 'Z': return False
         expected = meta.get('pidStartTicks')
-        return expected is None or (len(fields) > 19 and fields[19] == expected)
+        return expected is not None and len(fields) > 19 and fields[19] == expected
     except Exception: return False
 def exit_code(i):
     try:
