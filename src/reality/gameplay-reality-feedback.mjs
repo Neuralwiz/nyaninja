@@ -302,7 +302,10 @@ export function compareGameplayRealityRuns({ baseline, candidate, lineage = [], 
   if (!validLedger(baseline) || !validLedger(candidate)) fail('GAMEPLAY_COMPARISON_LEDGER_INVALID');
   if (baseline.artifactDigest === candidate.artifactDigest) fail('GAMEPLAY_COMPARISON_ARTIFACTS_IDENTICAL');
   const assetComparison = compareBoundModelIdentity({ baseline, candidate, lineage, verifiedReceipts });
-  if (assetComparison.status === 'unknown') {
+  const runtime = Boolean(baseline.scenarioDigest || candidate.scenarioDigest);
+  const missingContext = runtime && [baseline, candidate].some(row =>
+    !row.environmentDigest || !row.scenarioDigest || !row.projectId || row.status !== 'observed');
+  if (assetComparison.status === 'unknown' || missingContext) {
     return Object.freeze({
       schema: 'nyaninja/gameplay-reality-comparison/v1',
       status: 'unknown',
@@ -317,7 +320,7 @@ export function compareGameplayRealityRuns({ baseline, candidate, lineage = [], 
       rows: Object.freeze([]),
       recommendation: 'collect_evidence',
       promotion: 'not_performed',
-      caveat: 'An unrelated or unlinked asset digest is not a comparable revision. Exact digests are recorded as evidence only.'
+      caveat: missingContext ? 'Runtime context incomplete. Collect observed receipts before comparison.' : 'An unrelated or unlinked asset digest is not a comparable revision. Exact digests are recorded as evidence only.'
     });
   }
 
@@ -342,7 +345,7 @@ export function compareGameplayRealityRuns({ baseline, candidate, lineage = [], 
   const metrics = map => Object.fromEntries([...map].flatMap(([id, row]) =>
     row.status === 'proven' ? [[id, 1]] : row.status === 'failed' ? [[id, 0]] : []));
   const objectives = ids.map(id => ({ id, direction: 'max' }));
-  const comparison = baseline.scenarioDigest || candidate.scenarioDigest
+  const comparison = runtime
     ? compareRuntimeExperiment({ objectives, baseline: { ...baseline, metrics: metrics(before) },
         candidate: { ...candidate, metrics: metrics(after) } })
     : compareExperiment({ objectives, baseline: metrics(before), candidate: metrics(after) });
