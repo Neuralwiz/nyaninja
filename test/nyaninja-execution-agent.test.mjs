@@ -164,8 +164,8 @@ test('remote execution revalidates Mission lease and kills terminal process grou
   assert.match(source, /REPAIR_COORDINATOR\?\.getByName\(fence\.projectId\)/);
   assert.match(source, /createMissionFenceGuard\(fence, pollMs = 1000\)/);
   assert.match(source, /setInterval\(async \(\) =>/);
-  assert.match(source, /"setsid", "--wait", "timeout", "--signal=TERM", "--kill-after=5"/);
-  assert.match(source, /terminateProcessGroup\(container, process\.pid\)/);
+  assert.match(source, /await runTerminalGroup\(/);
+  assert.doesNotMatch(source, /terminateProcessGroup\(container, process\.pid\)/);
   assert.match(source, /signal: guard\.signal/);
   assert.match(source, /createMissionFenceGuard\(missionFence\)/);
   assert.match(source, /abortSignal: guard\.signal/);

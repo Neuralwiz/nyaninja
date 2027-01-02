@@ -1,8 +1,8 @@
 /** Execute validated, shell-free read-only diagnostics with bounded fan-out and stable result ordering. */
-import { MAX_TERMINAL_BATCH_PARALLELISM, redactTerminalOutput } from './terminal-session.mjs';
+import { runTerminalGroup, MAX_TERMINAL_BATCH_PARALLELISM, redactTerminalOutput } from './terminal-session.mjs';
 export async function executeReadOnlyTerminalBatch({
   container, commands, readHeadTail, terminalText, maxOutputBytes, maxParallelism = MAX_TERMINAL_BATCH_PARALLELISM,
-  signal = null, assertCurrent = async () => {}, terminateProcessGroup = async () => {}
+  signal = null, assertCurrent = async () => {}
 } = {}) {
   if (typeof container?.exec !== 'function' || !Array.isArray(commands) ||
       typeof readHeadTail !== 'function' || typeof terminalText !== 'function' ||
@@ -19,28 +19,12 @@ export async function executeReadOnlyTerminalBatch({
     const startedAt = performance.now();
     activeCommands++;
     peakConcurrency = Math.max(peakConcurrency, activeCommands);
-    let process = null;
     try {
       if (signal?.aborted) throw new Error('MISSION_RUN_FENCE_REJECTED');
       await assertCurrent();
-      process = await container.exec([
-        'setsid', '--wait', 'timeout', '--signal=TERM', '--kill-after=2', String(item.timeoutSeconds),
-        item.executable, ...item.argv
-      ], { cwd: item.cwd, ...(signal ? { signal } : {}) });
-      const stopGroup = () => {
-        try { process.kill(9); } catch {}
-        void Promise.resolve().then(() => terminateProcessGroup(process.pid)).catch(() => {});
-      };
-      signal?.addEventListener('abort', stopGroup, { once: true });
-      if (signal?.aborted) stopGroup();
-      let stdoutCaptured, stderrCaptured, exitCode;
-      try {
-        [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
-          readHeadTail(process.stdout, maxOutputBytes, maxOutputBytes * 2),
-          readHeadTail(process.stderr, maxOutputBytes, maxOutputBytes * 2),
-          Promise.resolve(process.exitCode).then(code => Number.isInteger(code) && code >= 0 && code <= 255 ? code : null)
-        ]);
-      } finally { signal?.removeEventListener('abort', stopGroup); }
+      const [stdoutCaptured, stderrCaptured, exitCode] = await runTerminalGroup(
+        container, [item.executable, ...item.argv], item.timeoutSeconds, { cwd: item.cwd },
+        signal, readHeadTail, maxOutputBytes);
       await assertCurrent();
       return {
         id: item.id, command: item.command, cwd: item.cwd,
@@ -52,10 +36,6 @@ export async function executeReadOnlyTerminalBatch({
         ...(exitCode === 124 ? { timedOut: true } : {})
       };
     } catch (error) {
-      if (process) {
-        try { process.kill(9); } catch {}
-        try { await terminateProcessGroup(process.pid); } catch {}
-      }
       const code = String(signal?.aborted ? 'MISSION_RUN_FENCE_REJECTED' : error?.message ?? error?.code ?? 'TERMINAL_BATCH_COMMAND_FAILED');
       return {
         id: item.id, command: item.command, cwd: item.cwd,

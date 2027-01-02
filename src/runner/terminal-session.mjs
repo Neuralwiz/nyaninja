@@ -52,6 +52,96 @@ export const TERMINAL_JOB_WRAPPER = [
 ].join("\n");
 
 /** Background jobs live in the container: start detached, inspect, wait for text/port/exit, stop the whole group. */
+const GROUP_MEMBERS = String.raw`
+def group_members(meta):
+    members = []
+    pgid, sid = meta.get('pgid'), meta.get('sid')
+    if not isinstance(pgid, int) or not isinstance(sid, int) or pgid < 1 or sid < 1:
+        return None
+    for entry in os.listdir('/proc'):
+        if not entry.isdigit(): continue
+        try:
+            with open('/proc/' + entry + '/stat') as f: fields = f.read().rsplit(')', 1)[1].strip().split()
+            if int(fields[2]) == pgid and int(fields[3]) == sid:
+                members.append({'pid': int(entry), 'startTicks': fields[19], 'state': fields[0], 'active': fields[0] not in ('Z', 'X', 'x')})
+        except (FileNotFoundError, ProcessLookupError): continue
+        except (OSError, ValueError, IndexError): return None
+    return members
+`;
+
+// Keep the session leader unreaped until cleanup completes. WNOWAIT pins its
+// PID (and therefore the PGID) even when the leader exits before its children.
+const SUPERVISE = String.raw`
+import os, signal, subprocess, sys, time
+${GROUP_MEMBERS}
+cancelled = False
+def cancel(*_):
+    global cancelled
+    cancelled = True
+signal.signal(signal.SIGTERM, cancel)
+signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+deadline = time.monotonic() + int(sys.argv[1])
+if cancelled: sys.exit(143)
+child = subprocess.Popen(sys.argv[2:], start_new_session=True)
+meta = dict(pgid=child.pid, sid=child.pid)
+def active():
+    members = group_members(meta)
+    return members is None or any(m['active'] for m in members)
+def stop(sig):
+    try: os.killpg(child.pid, sig)
+    except ProcessLookupError: pass
+try:
+    timed_out = False
+    while not cancelled and time.monotonic() < deadline:
+        if os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT): break
+        time.sleep(0.025)
+    else:
+        timed_out = not cancelled
+        stop(signal.SIGTERM)
+        until = time.monotonic() + 1.5
+        while active() and time.monotonic() < until: time.sleep(0.05)
+finally:
+    # Also drain orphaned foreground children on ordinary shell exit.
+    stop(signal.SIGKILL)
+    until = time.monotonic() + 2
+    while active():
+        if time.monotonic() >= until:
+            print('JOB_TERMINATION_UNCONFIRMED', file=sys.stderr)
+            sys.exit(125)
+        stop(signal.SIGKILL)
+        time.sleep(0.05)
+code = child.wait()
+sys.exit(143 if cancelled else 124 if timed_out else code if code >= 0 else 128-code)
+`;
+
+export async function runTerminalGroup(container, argv, seconds, options, signal, read, limit) {
+  if (signal?.aborted) throw new Error('MISSION_RUN_FENCE_REJECTED');
+  // A transport abort could kill the supervisor before it drains the group.
+  const proc = await container.exec(['python3', '-I', '-c', SUPERVISE, String(seconds), ...argv], options);
+  const exit = Promise.resolve(proc.exitCode);
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    try { Promise.resolve(proc.kill(15)).catch(() => {}); } catch {}
+  };
+  signal?.addEventListener('abort', stop, { once: true });
+  if (signal?.aborted) stop();
+  try {
+    const [out, err, code] = await Promise.all([
+      read(proc.stdout, limit, limit * 2), read(proc.stderr, limit, limit * 2), exit
+    ]);
+    if (signal?.aborted) throw new Error('MISSION_RUN_FENCE_REJECTED');
+    return [out, err, Number.isInteger(code) && code >= 0 && code <= 255 ? code : null];
+  } catch (error) {
+    stop();
+    await exit.catch(() => {});
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', stop);
+  }
+}
+
 export const TERMINAL_JOB_SCRIPT = String.raw`
 import json, os, sys, time, signal, subprocess
 data = json.load(sys.stdin)
@@ -82,20 +172,7 @@ def alive(meta):
                 and int(fields[2]) == meta.get('pgid', pid)
                 and int(fields[3]) == meta.get('sid', pid))
     except Exception: return False
-def group_members(meta):
-    members = []
-    pgid, sid = meta.get('pgid'), meta.get('sid')
-    if not isinstance(pgid, int) or not isinstance(sid, int) or pgid < 1 or sid < 1:
-        return None
-    for entry in os.listdir('/proc'):
-        if not entry.isdigit(): continue
-        try:
-            with open('/proc/' + entry + '/stat') as f: fields = f.read().rsplit(')', 1)[1].strip().split()
-            if int(fields[2]) == pgid and int(fields[3]) == sid:
-                members.append({'pid': int(entry), 'startTicks': fields[19], 'state': fields[0], 'active': fields[0] not in ('Z', 'X', 'x')})
-        except (FileNotFoundError, ProcessLookupError): continue
-        except (OSError, ValueError, IndexError): return None
-    return members
+${GROUP_MEMBERS}
 def signal_verified_member(meta, member, sig):
     # Caller must supply a previously authenticated member, not merely a matching group number.
     if not hasattr(os, 'pidfd_open') or not hasattr(signal, 'pidfd_send_signal'):
