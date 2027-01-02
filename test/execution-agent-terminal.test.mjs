@@ -418,3 +418,15 @@ test('delegated terminal serializes with Mission commands and reports only confi
   assert.equal(rows.get('nyaninja:terminal:snapshot:v1').id, 'snapshot-retry');
   assert.equal(starts, 2);
 });
+
+test('delegated strict shell preserves exported variables with no ephemeral names configured', { skip: !usable }, async t => {
+  const { agent, root } = localComputer();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const first = await agent.executeDelegatedTerminal({
+    command: 'set -eu; export NN_STRICT_SESSION=restored'
+  });
+  assert.equal(first.exitCode, 0);
+  assert.doesNotMatch(first.stderr.text, /unbound variable/);
+  const read = await agent.executeDelegatedTerminal({ command: 'printf %s "$NN_STRICT_SESSION"' });
+  assert.equal(read.stdout.text, 'restored');
+});
