@@ -200,11 +200,13 @@ export class BrowserWorldState {
   }
 
   invalidate(tabId = 'active') {
+    this.sequence++;
     this.latestTicket.delete(tabId);
     return this.tabs.delete(tabId);
   }
 
   clear() {
+    this.sequence++;
     this.tabs.clear();
     this.latestTicket.clear();
   }

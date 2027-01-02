@@ -172,11 +172,15 @@ export function createBrowserTools({
     }
     return tabScope;
   };
-  const runScopedBrowser = async code => {
+  const runScopedBrowser = async (code, readVersion = null) => {
     const raw = await runBrowser(code);
     // Browser Run may replace a native-dialog-frozen page. Its trusted recovery marker invalidates the old root.
     if (evidenceOf(raw)?.nyaninja?.recoveredBlockedPage) {
-      tabScope = await getTabScope?.() ?? null;
+      const scope = await getTabScope?.() ?? null;
+      if (readVersion !== null && readVersion !== worldState.sequence) {
+        return { status: 'error', error: 'BROWSER_OBSERVATION_SUPERSEDED' };
+      }
+      tabScope = scope;
       tabScopeLoaded = true;
       sessionGeneration += 1;
       worldState.invalidate('active');
@@ -204,7 +208,7 @@ export function createBrowserTools({
       let raw, evidence, payload, capturedAt, observed, strategyRecall;
       try {
         await loadTabScope();
-        raw = await runScopedBrowser(buildSnapshotProgram({ maxNodes, maxText, marks }));
+        raw = await runScopedBrowser(buildSnapshotProgram({ maxNodes, maxText, marks }), ticket);
         evidence = evidenceOf(raw);
         payload = evidence?.nyaninja;
         if (payload?.recoveredBlockedPage) ticket = worldState.beginObservation('active');
@@ -517,12 +521,14 @@ export function createBrowserTools({
     execute: async (input = {}) => {
       if (!input.text && !input.role) throw new Error('BROWSER_FIND_QUERY_REQUIRED');
       emit({ type: 'execution.browser_started', tool: 'browser_find' });
-      const before = worldState.current('active')?.seq;
+      const before = worldState.sequence;
       const generation = sessionGeneration;
-      const raw = await runScopedBrowser(buildFindProgram({ text: input.text ?? null, role: input.role ?? null, limit: input.limit ?? 20 }));
+      const raw = await runScopedBrowser(buildFindProgram({ text: input.text ?? null, role: input.role ?? null, limit: input.limit ?? 20 }), before);
       const payload = evidenceOf(raw)?.nyaninja;
-      if (payload && !payload.error && (generation !== sessionGeneration ||
-          before !== worldState.current('active')?.seq || worldState.hasPendingObservation('active'))) {
+      const recovery = payload?.recoveredBlockedPage ? 1 : 0;
+      if (raw?.error === 'BROWSER_OBSERVATION_SUPERSEDED' ||
+          (payload && !payload.error && (generation + recovery !== sessionGeneration ||
+          before + recovery !== worldState.sequence || worldState.hasPendingObservation('active')))) {
         emit({ type: 'execution.browser_completed', tool: 'browser_find', status: 'failed', success: false });
         return { status: 'failed', reason: 'BROWSER_OBSERVATION_SUPERSEDED', matches: [] };
       }

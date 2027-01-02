@@ -250,7 +250,7 @@ test('only journaled verified strategies with evidence digests can be recalled',
   assert.equal(recallVerifiedBrowserStrategy([{ kind: 'note', input: { strategy } }], { signature: 'arcade-start-black-screen' }).status, 'not_run');
 });
 
-for (const delayed of ['journal', 'find']) {
+for (const delayed of ['journal', 'find', 'recovered find']) {
   test('late ' + delayed + ' cannot republish evidence over a newer same-URL snapshot', async () => {
     const started = Promise.withResolvers();
     const release = Promise.withResolvers();
@@ -270,7 +270,7 @@ for (const delayed of ['journal', 'find']) {
           finding = false;
           started.resolve();
           await release.promise;
-          return completed({ url, matches: [{ ref: 'e7', role: 'button', name: 'Old' }], total: 1 });
+          return completed({ url, recoveredBlockedPage: delayed === 'recovered find' ? url : null, matches: [{ ref: 'e7', role: 'button', name: 'Old' }], total: 1 });
         }
         pages++;
         return completed({ kind: 'snapshot', snapshot: {
@@ -280,7 +280,7 @@ for (const delayed of ['journal', 'find']) {
       }
     }).map(tool => [tool.name, tool]));
     const observe = () => tools.browser_snapshot.execute({});
-    if (delayed === 'find') {
+    if (delayed.endsWith('find')) {
       assert.equal((await observe()).status, 'ok');
       finding = true;
     }
