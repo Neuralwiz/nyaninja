@@ -77,12 +77,14 @@ test('Account consent without Studio cookies lists new projects and isolates eac
   assert.equal(ctx.props.projectId, undefined);
   const tools = (await call()).result.tools;
   assert.equal(tools[0].name, 'nyaninja.projects.list');
-  assert.deepEqual(tools[1].inputSchema.required, ['projectId']);
-  assert.ok((await call('nyaninja.workspace.list')).error);
+  assert.deepEqual(tools[1].inputSchema.required, []);
+  assert.deepEqual(JSON.parse((await call('nyaninja.workspace.list')).result.content[0].text).projects.map(p => p.projectId), [first]);
   assert.ok((await call('nyaninja.workspace.list', { projectId: second })).error);
   owner.claim(session, [{ projectId: second, projectKey, title: 'Two' }]);
   const list = JSON.parse((await call('nyaninja.projects.list')).result.content[0].text);
   assert.deepEqual(list.projects.map(p => p.projectId).sort(), [first, second]);
+  assert.deepEqual(JSON.parse((await call('nyaninja.workspace.list')).result.content[0].text), list);
+  assert.ok((await call('nyaninja.terminal.execute', { command: 'pwd' })).error);
   assert.deepEqual(Object.keys(list.projects[0]).sort(), ['active', 'projectId', 'title']);
   for (const projectId of [first, second]) {
     assert.equal((await call('nyaninja.workspace.list', { projectId })).result, projectId);
@@ -93,6 +95,7 @@ test('Account consent without Studio cookies lists new projects and isolates eac
   assert.ok((await call('nyaninja.terminal.execute', { projectId: first })).error);
   grants.revoke({ projectId: workspaceId, grantId: grants.list({ projectId: workspaceId })[0].grantId });
   assert.ok((await call('nyaninja.projects.list')).error);
+  assert.ok((await call('nyaninja.workspace.list')).error);
 });
 
 test('Cookie-bound workspace honors separate terminal consent and session revocation', async () => {

@@ -69,7 +69,7 @@ function describeBoundRead(tool, workspace) {
     ...schema.properties,
     projectId: {
       type: 'string', pattern: '^[a-f0-9]{32}$',
-      description: workspace ? 'Use nyaninja.projects.list to find the projectId.' : 'Omit to use the project approved during OAuth.'
+      description: workspace ? 'Use nyaninja.projects.list or nyaninja.workspace.list without arguments to discover project IDs.' : 'Omit to use the project approved during OAuth.'
     }
   };
   if (schema.required.includes('missionId')) {
@@ -80,7 +80,7 @@ function describeBoundRead(tool, workspace) {
     annotations: { ...tool.annotations, readOnlyHint: !['nyaninja.chat', 'nyaninja.terminal.execute'].includes(tool.name) },
     inputSchema: {
       ...schema, properties,
-      required: workspace ? schema.required : schema.required.filter(key => key !== 'projectId')
+      required: workspace && tool.name !== 'nyaninja.workspace.list' ? schema.required : schema.required.filter(key => key !== 'projectId')
     }
   };
 }
@@ -169,9 +169,10 @@ export function createOAuthMcpHandler({ dispatch }) {
             (!supplied || typeof supplied !== 'object' || Array.isArray(supplied))) {
           return deny('MCP_INVALID_ARGUMENTS');
         }
-        if (workspace && tool === projectList.name) {
+        if (workspace && (tool === projectList.name ||
+            (tool === 'nyaninja.workspace.list' && Object.keys(supplied ?? {}).length === 0))) {
           if (Object.keys(supplied ?? {}).length) return deny('MCP_INVALID_ARGUMENTS');
-          return workspaceCall(env, auth.props, tool, {}, forward, deny, body.id ?? null);
+          return workspaceCall(env, auth.props, projectList.name, {}, forward, deny, body.id ?? null);
         }
         // Explicit mismatches must still be rejected by the policy.
         const args = { projectId: auth.props.projectId, ...supplied };
