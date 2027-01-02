@@ -98,3 +98,13 @@ test('Terminal execute denied without the prop even if scope present', () => {
     auth, tool: 'nyaninja.terminal.execute', args: { projectId }
   }).authorized, false);
 });
+
+
+test('terminal and computer consent do not implicitly authorize browser execution', () => {
+  const delegated = { ...auth, props: { projectId, terminalExecute: true, computerObserve: true } };
+  const names = ['nyaninja.browser.open', 'nyaninja.browser.observe', 'nyaninja.browser.execute'];
+  for (const name of names) {
+    assert.equal(call({ auth: delegated, tool: name }).authorized, false);
+  }
+  assert.deepEqual(filterOAuthMcpTools(names.map(name => ({ name })), delegated), []);
+});

@@ -13,7 +13,7 @@ for (const [candidate, expected] of [
 test('rejects duplicate objectives',()=>assert.throws(()=>compareExperiment({objectives:[objectives[0],objectives[0]],baseline,candidate:baseline}),TypeError));
 
 const receipt = (artifact, overrides = {}) => ({
-  projectId: 'game-a', artifactDigest: artifact.repeat(64),
+  projectId: 'game-a', environmentDigest: 'e'.repeat(64), artifactDigest: artifact.repeat(64),
   scenarioDigest: 'c'.repeat(64), status: 'observed', metrics: baseline, ...overrides
 });
 test('runtime comparison binds both artifacts and scenario', () => {
@@ -25,6 +25,8 @@ test('runtime comparison binds both artifacts and scenario', () => {
   assert.equal(result.projectId,'game-a');
 });
 for (const [name, candidate] of [
+  ['different environment',receipt('b',{environmentDigest:'f'.repeat(64)})],
+  ['missing environment',receipt('b',{environmentDigest:undefined})],
   ['different project',receipt('b',{projectId:'game-b'})],
   ['different scenario',receipt('b',{scenarioDigest:'d'.repeat(64)})],
   ['same artifact',receipt('a')],

@@ -26,6 +26,7 @@ export function createContainerSnapshotScheduler({
   let lastSnapshotAt = 0;
   let lastResult = null;
   let timer = null;
+  let settleTimer = null;
   let inFlight = null;
   let dirtySince = 0;
   let dirtyGeneration = 0;
@@ -39,6 +40,8 @@ export function createContainerSnapshotScheduler({
   const clearTimer = () => {
     if (timer != null) {
       cancel(timer);
+      settleTimer?.({ status: 'superseded' });
+      settleTimer = null;
       timer = null;
     }
   };
@@ -52,6 +55,7 @@ export function createContainerSnapshotScheduler({
     inFlight = (async () => {
       try {
         const snapshot = await takeSnapshot();
+        if (typeof snapshot?.id !== 'string' || !snapshot.id.trim()) throw new Error('SNAPSHOT_ID_MISSING');
         await persistSnapshot(snapshot);
         if (dirtyGeneration === startedGeneration) {
           dirty = false;
@@ -83,7 +87,9 @@ export function createContainerSnapshotScheduler({
   const armDebounce = () => {
     clearTimer();
     const pending = new Promise(resolve => {
+      settleTimer = resolve;
       timer = schedule(() => {
+        settleTimer = null;
         timer = null;
         resolve(runFlush());
       }, debounceMs);
@@ -110,7 +116,7 @@ export function createContainerSnapshotScheduler({
       }
       const age = lastSnapshotAt ? now() - lastSnapshotAt : Number.POSITIVE_INFINITY;
       const dirtyAge = dirtySince ? now() - dirtySince : 0;
-      if (!lastSnapshotAt || age >= maxDirtyMs || dirtyAge >= maxDirtyMs) {
+      if (lastResult?.status === 'snapshot_failed' || !lastSnapshotAt || age >= maxDirtyMs || dirtyAge >= maxDirtyMs) {
         clearTimer();
         return runFlush({ force: true });
       }

@@ -326,6 +326,13 @@ async function handleDelegatedMcp(request, env) {
     return rpc({
       tools: [
         { name: 'nyaninja.chat', description: 'Run one bounded NyaNinja Mission turn on the existing Operator runtime.', inputSchema: { type: 'object', required: ['projectId', 'missionId', 'message', 'clientMessageId'] } },
+        {
+          name: 'nyaninja.missions.list',
+          description: 'List recent Mission IDs and states for Mirror and replay without returning prompts.',
+          inputSchema: { type: 'object', required: ['projectId'], additionalProperties: false,
+            properties: { projectId: { type: 'string', pattern: '^[a-f0-9]{32}$' },
+              limit: { type: 'integer', minimum: 1, maximum: 30 } } }
+        },
         { name: 'nyaninja.replay', description: 'Read durable Mission replay and outcome verification.', inputSchema: { type: 'object', required: ['projectId', 'missionId'] } },
         { name: 'nyaninja.credits', description: 'Read remaining delegated grant budget or owner credits.', inputSchema: { type: 'object', required: ['projectId'] } },
         {
@@ -415,6 +422,23 @@ async function handleDelegatedMcp(request, env) {
         try { return JSON.parse(line.slice(5).trim()); } catch { return null; }
       }).find(item => item && (item.status || item.answer));
       return rpc({ content: [{ type: 'text', text: JSON.stringify(done ?? { status: chat.status, body: text.slice(0, 2000) }) }] });
+    }
+    if (name === 'nyaninja.missions.list') {
+      const { projectId, limit = 12 } = args;
+      if (typeof projectId !== 'string' || !/^[a-f0-9]{32}$/.test(projectId) ||
+          Object.keys(args).some(key => !['projectId', 'limit'].includes(key)) ||
+          !Number.isInteger(limit) || limit < 1 || limit > 30) {
+        return rpc(null, { code: -32602, message: 'MCP_INVALID_ARGUMENTS' });
+      }
+      const listed = await handleRepairControlRequest(new Request(
+        new URL('/v1/projects/' + projectId + '/missions?limit=' + limit, request.url),
+        { method: 'GET', headers }
+      ), env);
+      if (!listed.ok) return rpc(null, { code: -32001, message: 'MISSION_LIST_UNAVAILABLE' });
+      const { missions, backfillComplete } = await listed.json();
+      const rows = missions.filter(item => item.projectId === projectId).slice(0, limit)
+        .map(({ missionId, state, updatedAt }) => ({ missionId, state, updatedAt }));
+      return rpc({ content: [{ type: 'text', text: JSON.stringify({ projectId, missions: rows, backfillComplete }) }] });
     }
     if (name === 'nyaninja.replay') {
       const replay = await handleRepairControlRequest(new Request(

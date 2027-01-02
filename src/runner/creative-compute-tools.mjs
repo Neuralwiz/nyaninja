@@ -158,7 +158,7 @@ export function createCreativeComputeTools({
     },
     {
       name: 'creative_compute_resume',
-      description: 'Resume a frozen creative job from mission state plus a Cloudflare Container snapshot handle when the handle is present, unexpired and image-compatible. Restore does not revive processes or memory. Missing handles stay cold_start.',
+      description: 'Plan recovery of a frozen creative job from mission state plus a Cloudflare Container snapshot handle when the handle is present, unexpired and image-compatible. This only checks metadata. No filesystem, process or memory has been restored. Missing handles stay cold_start.',
       risk: 'read',
       version: '1.0.0',
       capabilities: ['workspace.read'],
@@ -173,11 +173,19 @@ export function createCreativeComputeTools({
         additionalProperties: false
       },
       execute: async ({ freeze, imageIdentity = null }) => {
+        if (freeze?.projectId !== projectId || (missionId && freeze.missionId !== missionId)) {
+          return { status: 'not_run', reason: 'CREATIVE_SNAPSHOT_SCOPE_MISMATCH', processesPreserved: false };
+        }
         const stored = executionAgent && typeof executionAgent.readStoredContainerSnapshot === 'function'
           ? await executionAgent.readStoredContainerSnapshot()
           : null;
+        const plan = resumeMissionEnvironment({ freeze, imageIdentity: stored?.imageIdentity ?? null });
+        if (plan.status === 'restore_planned' && (!stored?.id || stored.id !== plan.restore.snapshotId ||
+            (imageIdentity != null && stored.imageIdentity !== imageIdentity))) {
+          return { status: 'not_run', reason: 'STORED_SNAPSHOT_MISMATCH', missionId, processesPreserved: false };
+        }
         return {
-          ...resumeMissionEnvironment({ freeze, imageIdentity: imageIdentity ?? stored?.imageIdentity ?? null }),
+          ...plan,
           storedSnapshot: stored,
           missionId,
           processesPreserved: false,

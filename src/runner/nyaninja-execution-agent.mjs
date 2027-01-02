@@ -1,3 +1,4 @@
+import { buildDelegatedObservation } from '../adapters/browser/delegated-observation.mjs';
 import { createCapacityReader } from './computer-capacity-read.mjs';
 import { buildSecretScrubList, scrubSecretValues } from "../core/secret-redaction.mjs";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -510,31 +511,42 @@ export class NyaNinjaExecutionAgent extends Agent {
     });
     if (validated.timeoutSeconds > 120) throw new Error("TERMINAL_TIMEOUT_INVALID");
     if (validated.command.length > 8000) throw new Error("TERMINAL_COMMAND_INVALID");
-    const container = await this.ensureContainer();
-    const explicitCwd = validated.cwd === "/workspace" ? "" : validated.cwd;
-    const process = await container.exec([
-      "setsid", "timeout", "--signal=TERM", "--kill-after=5", String(validated.timeoutSeconds),
-      "bash", "-lc", TERMINAL_SESSION_WRAPPER, "nyaninja", validated.command, explicitCwd
-    ], { cwd: validated.cwd });
-    const [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
-      readHeadTail(process.stdout, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
-      readHeadTail(process.stderr, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
-      process.exitCode
-    ]);
-    let sessionCwd = null;
-    try {
-      const probe = await container.exec(["bash", "-c", 'cat "${NYANINJA_STATE:-/root/.nyaninja}/session/cwd"'], { cwd: "/workspace" });
-      const out = await probe.output();
-      if (out.exitCode === 0) sessionCwd = decoder.decode(out.stdout).trim().slice(0, 240) || null;
-    } catch {}
-    try { this.ensureSnapshotScheduler().markDirty(); } catch {}
-    return {
-      exitCode,
-      stdout: { text: redactTerminalOutput(terminalText(stdoutCaptured)), truncated: stdoutCaptured.truncated === true },
-      stderr: { text: redactTerminalOutput(terminalText(stderrCaptured)), truncated: stderrCaptured.truncated === true },
-      sessionCwd,
-      workspacePersistent: true
-    };
+    const execution = this.terminalQueue.then(async () => {
+      const container = await this.ensureContainer();
+      const explicitCwd = validated.cwd === "/workspace" ? "" : validated.cwd;
+      const process = await container.exec([
+        "setsid", "timeout", "--signal=TERM", "--kill-after=5", String(validated.timeoutSeconds),
+        "bash", "-lc", TERMINAL_SESSION_WRAPPER, "nyaninja", validated.command, explicitCwd
+      ], { cwd: validated.cwd });
+      const [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
+        readHeadTail(process.stdout, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
+        readHeadTail(process.stderr, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
+        process.exitCode
+      ]);
+      let sessionCwd = null;
+      try {
+        const probe = await container.exec(["bash", "-c", 'cat "${NYANINJA_STATE:-/root/.nyaninja}/session/cwd"'], { cwd: "/workspace" });
+        const out = await probe.output();
+        if (out.exitCode === 0) sessionCwd = decoder.decode(out.stdout).trim().slice(0, 240) || null;
+      } catch {}
+      let workspacePersistence = "snapshot_failed";
+      try {
+        const result = await this.ensureSnapshotScheduler().afterMutation();
+        workspacePersistence = result.workspacePersistence ?? "unknown";
+      } catch {
+        // A command may have succeeded even when persistence failed. Never replay it here.
+      }
+      return {
+        exitCode,
+        stdout: { text: redactTerminalOutput(terminalText(stdoutCaptured)), truncated: stdoutCaptured.truncated === true },
+        stderr: { text: redactTerminalOutput(terminalText(stderrCaptured)), truncated: stderrCaptured.truncated === true },
+        sessionCwd,
+        workspacePersistence,
+        workspacePersistent: workspacePersistence === "durable"
+      };
+    });
+    this.terminalQueue = execution.catch(() => undefined);
+    return execution;
   }
 
   /** Live resource view used by Mission scheduling; measurements come from this project's Linux cgroup. */
@@ -922,7 +934,11 @@ export class NyaNinjaExecutionAgent extends Agent {
         try {
           await container.start({ ...common, containerSnapshot: { id: snapshot.id } });
           restoredFromSnapshot = true;
-        } catch {
+        } catch (error) {
+          // Transport and capacity failures must not discard the only recovery point.
+          if (!['SNAPSHOT_EXPIRED', 'SNAPSHOT_NOT_FOUND'].includes(error?.code)) {
+            throw new Error("CONTAINER_SNAPSHOT_RESTORE_UNCONFIRMED", { cause: error });
+          }
           if (typeof this.ctx.storage.delete === "function") await this.ctx.storage.delete(TERMINAL_SNAPSHOT_KEY);
           else await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, null);
           await this.ctx.storage.put(TOOLCHAIN_CACHE_KEY, null);
@@ -1071,11 +1087,13 @@ export class NyaNinjaExecutionAgent extends Agent {
     if (currentBinaryPaths.size !== validatedBinaryAssets.length) throw new Error("WORKSPACE_BINARY_ASSET_PATH_DUPLICATE");
     const priorPaths = await this.ctx.storage.get(WORKSPACE_SYNC_PATHS_KEY) ?? [];
     const priorBinaryPaths = await this.ctx.storage.get(BINARY_ASSET_SYNC_PATHS_KEY) ?? [];
+    // A replacement may change its representation at the same path.
+    const obsolete = path => !currentPaths.has(path) && !currentBinaryPaths.has(path);
     const remove = Array.isArray(priorPaths)
-      ? priorPaths.filter(path => safeWorkspacePath(path) && !currentPaths.has(path))
+      ? priorPaths.filter(path => safeWorkspacePath(path) && obsolete(path))
       : [];
     const removeBinary = Array.isArray(priorBinaryPaths)
-      ? priorBinaryPaths.filter(path => typeof path === "string" && path.startsWith("public/assets/") && safeWorkspacePath(path) && !currentBinaryPaths.has(path))
+      ? priorBinaryPaths.filter(path => typeof path === "string" && path.startsWith("public/assets/") && safeWorkspacePath(path) && obsolete(path))
       : [];
     const output = await runPython(container, SYNC_WORKSPACE_SCRIPT, { files, remove, binaryAssets: validatedBinaryAssets, removeBinary });
     const result = JSON.parse(output);
@@ -1846,6 +1864,13 @@ export class NyaNinjaExecutionAgent extends Agent {
     }
     await settleScope(payload);
     return result;
+  }
+
+  // Internal typed observation entrypoint; the existing scoped executor owns
+  // Mission fencing, tab isolation, serialization and recovery.
+  executeDelegatedBrowserObservation({ observation, missionFence } = {}) {
+    const code = buildDelegatedObservation(observation);
+    return this.executeBrowserScoped({ code, missionFence });
   }
 
   executeBrowserScoped({ code, missionFence } = {}) {

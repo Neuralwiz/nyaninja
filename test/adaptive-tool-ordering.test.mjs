@@ -48,7 +48,7 @@ function memoryStore() {
   };
 }
 
-function runtimeFor(store, runId) {
+function runtimeFor(store, runId, onProof = null) {
   const journal = new RunJournal({
     runId, projectId: 'project-tool-ordering', missionId: 'mission-tool-ordering'
   });
@@ -59,7 +59,11 @@ function runtimeFor(store, runId) {
     missionId: 'mission-tool-ordering',
     projectMemoryStore: store,
     verifyPatternProof: createIndependentPatternVerifier({ journal }),
-    verifySkill: createIndependentSkillVerifier({ journal })
+    verifySkill: async input => {
+      const proof = await createIndependentSkillVerifier({ journal })(input);
+      onProof?.();
+      return proof;
+    }
   });
 }
 
@@ -191,6 +195,7 @@ test('learning cycle admits, persists, restarts, discovers and reuses the verifi
   assert.equal(cycle.productionPromoted, false);
   assert.equal(cycle.laboratory.productionPromoted, false);
   assert.equal(cycle.laboratory.schedulerStatus, 'completed');
+  assert.equal(cycle.laboratory.decision.selectedCandidateId, cycle.skill.algorithm.identity.replaceAll('.', '-'));
   assert.equal(cycle.skill.status, 'proven_in_scope');
   assert.equal(first.journal.entries.some(entry =>
     entry.name === 'cognition.skill_verified' && entry.output?.independent === true), true);
@@ -267,4 +272,76 @@ test('existing production ranking tests still see the baseline when no candidate
     { name: 'workspace_apply_edits', capabilities: ['workspace.write'], description: 'Use the latest workspace_read_file receipt before editing.' }
   ];
   assert.equal(focusMissionTools(tools, { goal: 'What is the latest game engine news?', mission: { plan: [] } })[0].name, 'search_web');
+});
+
+test('zero capacity and cancellation cannot produce a learned method', async () => {
+  for (const options of [{ getConcurrencyBudget: () => 0 }, { signal: AbortSignal.abort() }]) {
+    const store = memoryStore();
+    const runtime = runtimeFor(store, 'ordering-interrupted');
+    const cycle = await runAdaptiveToolOrderingCycle({ runtime, ...options });
+    assert.equal(cycle.status, 'not_run');
+    assert.equal(cycle.admitted, null);
+    assert.equal(store.memories.length, 0);
+  }
+});
+
+for (const boundary of ['tool_ordering.independent_verification', 'laboratory_verify']) {
+  test('abort during ' + boundary + ' prevents skill admission', async () => {
+    const store = memoryStore();
+    const controller = new AbortController();
+    const runtime = runtimeFor(store, 'ordering-interrupted');
+    const journal = {
+      async append(entry) {
+        const receipt = await runtime.journal.append(entry);
+        if (entry.name === boundary) controller.abort();
+        return receipt;
+      }
+    };
+    const cycle = await runAdaptiveToolOrderingCycle({
+      runtime: { ...runtime, journal }, signal: controller.signal
+    });
+    assert.equal(controller.signal.aborted, true);
+    assert.equal(cycle.status, 'not_run');
+    assert.equal(cycle.admitted, null);
+    assert.equal(store.memories.length, 0);
+    assert.equal(runtime.journal.entries.some(row => row.name === 'cognition.skill_verified'), false);
+  });
+}
+
+test('a non-persisted candidate is never reported as admitted', async () => {
+  const store = memoryStore();
+  const runtime = runtimeFor(store, 'ordering-preview');
+  const cycle = await runAdaptiveToolOrderingCycle({ runtime, persist: false });
+  assert.equal(cycle.status, 'candidate');
+  assert.equal(store.memories.length, 0);
+});
+
+test('cancellation while awaiting the final verifier leaves no proven method', async () => {
+  const controller = new AbortController();
+  const store = memoryStore();
+  const runtime = runtimeFor(store, 'ordering-proof', () => controller.abort());
+  const cycle = await runAdaptiveToolOrderingCycle({ runtime, signal: controller.signal });
+  assert.equal(controller.signal.aborted, true);
+  assert.equal(cycle.status, 'not_run');
+  assert.equal(cycle.reason, 'EXPERIMENT_CANCELLED');
+  assert.equal(store.memories.length, 0);
+  assert.equal(runtime.journal.entries.some(row => row.name === 'cognition.skill_verified'), false);
+});
+
+test('a same-revision read cannot stand in for another file or a multi-file goal', () => {
+  const tools = catalogForCase({ tools: 'engineering' });
+  const algorithm = candidateAlgorithmRecord(TOOL_ORDERING_CANDIDATES[0], {
+    sourceDigest: sha('adaptive-tool-ordering'), lifecycle: 'admitted'
+  });
+  const path = 'mirror/check.gd';
+  const read = { kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path },
+    output: { path, sha256: sha('extends SceneTree'), content: 'extends SceneTree', workspaceRevision: 37 } };
+  const options = { mission: { plan: [] }, receipts: [read], workspaceRevision: 37,
+    isolatedCandidate: true, admittedAlgorithm: algorithm };
+  assert.equal(rankMissionTools(tools, { ...options, goal: 'Läs mirror/check.gd' }).algorithmApplied, true);
+  for (const goal of ['Läs mirror/project.godot', 'Läs mirror/check.gd och mirror/project.godot', 'Read other/check.gd']) {
+    const result = rankMissionTools(tools, { ...options, goal });
+    assert.equal(result.algorithmApplied, false);
+    assert.deepEqual(result.tools, focusMissionTools(tools, { ...options, goal, isolatedCandidate: false }));
+  }
 });

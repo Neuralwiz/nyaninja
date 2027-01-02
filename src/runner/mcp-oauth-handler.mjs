@@ -1,4 +1,7 @@
+import { coordinator } from './repair-control-http.mjs';
+import { ownerWorkspaceCoordinatorName } from './owner-workspace.mjs';
 import {
+  validBinding, workspaceBound,
   authorizeOAuthMcpCall,
   filterOAuthMcpTools
 } from './mcp-oauth-policy.mjs';
@@ -17,13 +20,56 @@ function json(body, status = 200) {
 const missionIdPattern = '^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$';
 const missionIdFormat = new RegExp(missionIdPattern);
 
-function describeBoundRead(tool) {
+const projectList = {
+  name: 'nyaninja.projects.list',
+  description: 'List current NyaNinja projects and IDs. Use the matching projectId for other tools.',
+  annotations: { readOnlyHint: true },
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+};
+
+async function workspaceCall(env, props, tool, args, forward, deny, id) {
+  const { workspaceId, sessionId, grantToken } = props;
+  const listing = tool === projectList.name;
+  const scope = tool === 'nyaninja.terminal.execute' ? 'terminal.execute'
+    : tool === 'nyaninja.computer.observe' ? 'computer.observe'
+    : ['nyaninja.missions.list', 'nyaninja.replay', 'nyaninja.mirror'].includes(tool) ? 'mission.read' : 'workspace.read';
+  const projectId = listing ? null : args.projectId;
+  try {
+    const workspace = coordinator(env, ownerWorkspaceCoordinatorName(workspaceId));
+    const target = await workspace.resolveMcpWorkspaceTarget({ workspaceId, sessionId, grantToken, scope, projectId });
+    if (!target) return deny('MCP_WORKSPACE_ACCESS_DENIED');
+    if (listing) {
+      return json({ jsonrpc: '2.0', id, result: { content: [
+        { type: 'text', text: JSON.stringify({ projects: target.projects }) }
+      ] } });
+    }
+    const project = coordinator(env, projectId);
+    const access = await project.matchesProjectAccess({ projectId, projectKey: target.projectKey });
+    if (access?.authorized !== true) return deny('MCP_WORKSPACE_ACCESS_DENIED');
+    // Keep downstream enforcement project-scoped. No owner key enters the request.
+    const grant = await project.mintDelegatedAgentGrant({
+      projectId, scopes: [scope], budgetUsd: 0.01, ttlMs: 180000, maxDelegationDepth: 1
+    });
+    try {
+      if (!/^[a-f0-9]{64}$/.test(grant?.token ?? '')) return deny('MCP_GRANT_UNAVAILABLE');
+      return await forward(grant.token);
+    } finally {
+      // Never replay a completed command because cleanup failed. TTL bounds orphan grants.
+      try { await project.revokeDelegatedAgentGrant({ projectId, grantId: grant.grantId }); }
+      catch { console.warn('MCP_PROJECT_GRANT_CLEANUP_FAILED'); }
+    }
+  } catch {
+    return deny('MCP_WORKSPACE_CALL_FAILED');
+  }
+}
+
+function describeBoundRead(tool, workspace) {
   const schema = tool.inputSchema;
   const properties = {
     ...schema.properties,
     projectId: {
       type: 'string', pattern: '^[a-f0-9]{32}$',
-      description: 'Omit to use the project approved during OAuth.'
+      description: workspace ? 'Use nyaninja.projects.list to find the projectId.' : 'Omit to use the project approved during OAuth.'
     }
   };
   if (schema.required.includes('missionId')) {
@@ -34,7 +80,7 @@ function describeBoundRead(tool) {
     annotations: { ...tool.annotations, readOnlyHint: !['nyaninja.chat', 'nyaninja.terminal.execute'].includes(tool.name) },
     inputSchema: {
       ...schema, properties,
-      required: schema.required.filter(key => key !== 'projectId')
+      required: workspace ? schema.required : schema.required.filter(key => key !== 'projectId')
     }
   };
 }
@@ -53,9 +99,8 @@ export function createOAuthMcpHandler({ dispatch }) {
 
       if (!Array.isArray(auth.scope) ||
           !auth.scope.includes('mcp:read') ||
-          typeof auth.props?.projectId !== 'string' ||
+          !validBinding(auth.props) ||
           typeof auth.props?.grantToken !== 'string' ||
-          !/^[a-f0-9]{32}$/.test(auth.props?.projectId ?? '') ||
           !/^[a-f0-9]{64}$/.test(auth.props?.grantToken ?? '')) {
         return json({ error: 'MCP_AUTHORIZATION_REQUIRED' }, 403);
       }
@@ -110,12 +155,23 @@ export function createOAuthMcpHandler({ dispatch }) {
         return deny('MCP_INVALID_REQUEST');
       }
 
+      const workspace = workspaceBound(auth.props);
+      const forward = token => dispatch(new Request(new URL('/mcp', request.url), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-nyaninja-agent-grant': token },
+        body: JSON.stringify(body)
+      }), env);
+
       if (body.method === 'tools/call') {
         const tool = body.params?.name;
         const supplied = body.params?.arguments;
         if (supplied !== undefined &&
             (!supplied || typeof supplied !== 'object' || Array.isArray(supplied))) {
           return deny('MCP_INVALID_ARGUMENTS');
+        }
+        if (workspace && tool === projectList.name) {
+          if (Object.keys(supplied ?? {}).length) return deny('MCP_INVALID_ARGUMENTS');
+          return workspaceCall(env, auth.props, tool, {}, forward, deny, body.id ?? null);
         }
         // Explicit mismatches must still be rejected by the policy.
         const args = { projectId: auth.props.projectId, ...supplied };
@@ -135,6 +191,7 @@ export function createOAuthMcpHandler({ dispatch }) {
           return deny(decision.reason);
         }
         body.params.arguments = args;
+        if (workspace) return workspaceCall(env, auth.props, tool, args, forward, deny, body.id ?? null);
       } else if (![
         'initialize',
         'notifications/initialized',
@@ -144,22 +201,7 @@ export function createOAuthMcpHandler({ dispatch }) {
         return deny('MCP_METHOD_NOT_AUTHORIZED');
       }
 
-      // Never forward caller-supplied owner credentials.
-      const headers = new Headers({
-        'content-type': 'application/json',
-        'x-nyaninja-agent-grant': auth.props.grantToken
-      });
-
-      const internal = new Request(
-        new URL('/mcp', request.url),
-        {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(body)
-        }
-      );
-
-      const result = await dispatch(internal, env);
+      const result = await forward(auth.props.grantToken);
 
       if (body.method !== 'tools/list' || !result.ok) {
         return result;
@@ -169,7 +211,8 @@ export function createOAuthMcpHandler({ dispatch }) {
 
       if (Array.isArray(payload?.result?.tools)) {
         payload.result.tools =
-          filterOAuthMcpTools(payload.result.tools, auth).map(describeBoundRead);
+          filterOAuthMcpTools(payload.result.tools, auth).map(tool => describeBoundRead(tool, workspace));
+        if (workspace) payload.result.tools.unshift(projectList);
       }
 
       return json(payload);

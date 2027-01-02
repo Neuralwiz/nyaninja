@@ -544,7 +544,7 @@ export function createCognitiveSkillEngine({
     return skill;
   }
 
-  async function admitSkill({ skillId, verification } = {}) {
+  async function admitSkill({ skillId, verification, signal = null } = {}) {
     const skill = skills.get(skillId);
     if (!skill) fail('COGNITIVE_SKILL_NOT_FOUND');
     if (canonicalJson(skill.verificationRequirements) !== canonicalJson(FROZEN_SKILL_VERIFICATION)) {
@@ -562,6 +562,8 @@ export function createCognitiveSkillEngine({
         proof?.skillSha256 !== skill.skillSha256) {
       fail('COGNITIVE_SKILL_PROOF_GATE_FAILED');
     }
+    // Commit the verified outcome only if the caller still owns a live experiment.
+    if (signal?.aborted) return null;
     // Pattern admission requires a journal-bound independent proof. Investigation
     // already records that proof earlier; algorithm skills record it here.
     if (skill.algorithm) {

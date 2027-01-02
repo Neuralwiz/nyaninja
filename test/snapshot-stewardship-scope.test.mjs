@@ -14,14 +14,17 @@ const plan = (handle, opts = {}) => planSnapshotRestore({
   missionHandle: handle, projectId, jobId, imageIdentity, now, ...opts
 });
 
-test('same-project job and environment can resume verified mission snapshots', () => {
+test('same-project job and environment can plan a restore without claiming filesystem recovery', () => {
   const handle = makeHandle();
   const result = plan(handle);
   assert.equal(result.status, 'restore');
   const freeze = freezeMissionEnvironment({
     job: { projectId, jobId }, snapshotHandle: handle, missionState: { status: 'produced' }
   });
-  assert.equal(resumeMissionEnvironment({ freeze, imageIdentity, now }).status, 'resumed');
+  const pending = resumeMissionEnvironment({ freeze, imageIdentity, now });
+  assert.equal(pending.status, 'restore_planned');
+  assert.equal(pending.filesystem, 'snapshot_pending');
+  assert.equal(pending.processesPreserved, false);
 });
 
 test('snapshot digest alone never establishes tenant, job, or runtime identity', () => {
