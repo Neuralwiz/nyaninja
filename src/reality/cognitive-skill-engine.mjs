@@ -707,7 +707,7 @@ export function createCognitiveSkillEngine({
   }
 
   function acquiredCapabilityApplicable(experience, query) {
-    if (experience?.eligible !== true || !laboratoryReuseBenefit(experience).measuredBenefit || experience.authority !== 'reference_only' ||
+    if (experience?.eligible !== true || !HASH.test(experience.verificationDigest ?? '') || experience.authority !== 'reference_only' ||
         experience.grantsPermission !== false || experience.revoked === true) return false;
     const text = String(query ?? '');
     if (experience.name && text.toLowerCase().includes(String(experience.name).toLowerCase())) return true;

@@ -126,11 +126,11 @@ test('only explicit OAuth durations can exceed two hours and remain revocable', 
   assert.equal(grants.list({ projectId: workspaceId }).length, 0);
 });
 
-test('Mission discovery requires an explicit member project and only borrows mission.read', async () => {
+test('Mission discovery resolves a unique member project and only borrows mission.read', async () => {
   const { owner, session, child, consent, call } = fixture();
   owner.claim(session, [{ projectId: first, projectKey }]);
   assert.equal((await consent({})).status, 302);
-  assert.ok((await call('nyaninja.missions.list')).error);
+  assert.equal((await call('nyaninja.missions.list')).result, first);
   assert.ok((await call('nyaninja.missions.list', { projectId: second })).error);
   assert.equal((await call('nyaninja.missions.list', { projectId: first })).result, first);
   assert.ok(child.list({ projectId: first })[0].revokedAt);
