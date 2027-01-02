@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { reconcileRunnerTaskSettlements } from '../src/runner/runner-mission-settlement.mjs';
+import { buildRunnerMissionTaskSettlementEvent, projectRunnerJobToMissionTaskState } from '../src/runner/runner-bridge.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const jobId = 'a'.repeat(32);
@@ -109,6 +110,46 @@ test('running claim is settled before evidence is projected', async () => {
   assert.deepEqual(result.missions, [{ projectId: 'project-1', missionId: 'mission-1' }]);
   assert.equal(deps.calls.settled, 1);
   assert.equal(deps.calls.evidence, 1);
+});
+
+test('already-terminal task states still recover evidence and do not advance past a lost receipt', async () => {
+  for (const currentStatus of ['failed', 'unknown', 'blocked', 'cancelled']) {
+    const deps = dependencies({ currentStatus: 'completed' });
+    deps.missionTaskStore.getTaskStates = async () => ({
+      [link.taskId]: { status: currentStatus, claimId: link.claimId, result: { runnerJobId: jobId } }
+    });
+    const result = await reconcileRunnerTaskSettlements(deps);
+    assert.equal(result.pending, 0, currentStatus);
+    assert.equal(deps.calls.settled, 0, currentStatus);
+    assert.equal(deps.calls.evidence, 1, currentStatus);
+    assert.equal(result.projected, 1, currentStatus);
+  }
+});
+
+test('unknown runner outcomes settle as unknown and never as completed', async () => {
+  const job = { ...makeJob(), state: 'needs_reconciliation', verification: null };
+  const deps = dependencies({ job, currentStatus: 'running' });
+  let settledState = null;
+  deps.missionTaskStore.settleTask = async input => {
+    deps.calls.settled++;
+    settledState = input.state;
+    return { settled: true };
+  };
+  deps.missionTaskStore.getTaskStates = async () => ({
+    [link.taskId]: settledState
+      ? { ...settledState, claimId: link.claimId }
+      : { status: 'running', claimId: link.claimId }
+  });
+  const result = await reconcileRunnerTaskSettlements(deps);
+  assert.equal(settledState.status, 'unknown');
+  assert.notEqual(settledState.status, 'completed');
+  assert.equal(result.settled, 1);
+  const projected = projectRunnerJobToMissionTaskState(job);
+  const event = buildRunnerMissionTaskSettlementEvent({
+    job, link, state: projected, taskState: { ...projected, claimId: link.claimId }
+  });
+  assert.equal(event.payload.activity, 'task_unknown');
+  assert.notEqual(event.payload.activity, 'task_completed');
 });
 
 test('a later page is not skipped while any item remains pending', async () => {

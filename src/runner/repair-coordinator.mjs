@@ -242,7 +242,8 @@ export class RepairCoordinator extends DurableObject {
       return item?.type === 'mission.runner_activity' &&
         payload?.jobId === job.jobId &&
         payload?.runId === job.runId &&
-        payload?.state === 'completed' &&
+        payload?.state === job.state &&
+        ['completed', 'failed', 'needs_reconciliation'].includes(job.state) &&
         payload?.payloadDigest === job.payloadDigest &&
         payload?.sourceCommitSha === job.source?.commitSha &&
         payload?.receiptDigest === job.receiptDigest &&

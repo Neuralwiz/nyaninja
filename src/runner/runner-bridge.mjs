@@ -152,6 +152,28 @@ export function projectRunnerJobToMissionTaskState(job) {
 export const RUNNER_MISSION_EVIDENCE_SCHEMA = 'nyaninja/runner-mission-evidence/v1';
 
 export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskState } = {}) {
+  if (taskState?.status === 'unknown' && job && link &&
+      job.missionTask?.taskId === link.taskId &&
+      job.missionTask?.planDigest === link.planDigest &&
+      job.missionTask?.claimId === link.claimId &&
+      taskState.claimId === link.claimId) {
+    return {
+      type: 'mission.task_activity',
+      idempotencyKey: 'mission-runner-settlement:v1:' + sha256(canonicalJson({
+        projectId: job.projectId, missionId: job.missionId,
+        planDigest: link.planDigest, taskId: link.taskId, claimId: link.claimId
+      })),
+      payload: {
+        activity: 'task_unknown',
+        taskId: link.taskId,
+        planDigest: link.planDigest,
+        claimId: link.claimId,
+        runnerJobId: job.jobId,
+        reason: typeof taskState.reason === 'string' ? taskState.reason.slice(0, 240) : 'RUNNER_OUTCOME_REQUIRES_RECONCILIATION',
+        taskState: 'unknown'
+      }
+    };
+  }
   const verification = state?.verification;
   if (!job || !link || !verification ||
       !taskState || taskState.status !== 'completed' ||
