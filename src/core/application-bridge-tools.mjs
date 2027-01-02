@@ -1008,7 +1008,6 @@ export function createApplicationBridgeTools({
         } = normalizedInput;
         let operations = normalizedInput.operations;
         if (applicationId !== 'blender') throw attachBlenderRecovery(new Error('APPLICATION_UNSUPPORTED'), { operations });
-        let constructionBatches = null;
         const authoredOperations = Array.isArray(operations) && operations.length > 0;
         // Operator-authored operations and isolated scripts always execute as written.
         // The NLP skeleton compiler is optional planning metadata, never a geometry override.
@@ -1142,28 +1141,6 @@ export function createApplicationBridgeTools({
         const preservedBlendSha256 = isolateVerification === true
           ? await workspaceFileSha256(projectCoordinator, BLEND_PATH, localBlender)
           : null;
-        if (constructionBatches?.length > 1) {
-          for (const [index, batch] of constructionBatches.slice(0, -1).entries()) {
-            const intermediate = await runBlender({
-              schema: 'nyaninja/blender-bridge-request/v1',
-              resetScene: index === 0,
-              ...(index > 0 ? { resumeBlend: BLEND_PATH, expectedSceneDigest } : {}),
-              operations: [
-                ...batch,
-                { op: 'save_blend', args: { path: BLEND_PATH } },
-                { op: 'inspect', args: {} }
-              ]
-            });
-            if (intermediate.status !== 'ok') return intermediate;
-            expectedSceneDigest = intermediate.result?.observation?.sceneDigest;
-            if (!/^[a-f0-9]{64}$/.test(expectedSceneDigest ?? '') ||
-                !intermediate.result?.receipts?.some(item => item.op === 'save_blend' && item.status === 'ok' && item.output?.sha256)) {
-              return { status: 'unknown', reason: 'BLENDER_BATCH_STATE_UNBOUND' };
-            }
-          }
-          resetScene = false;
-          resumeBlend = BLEND_PATH;
-        }
         const autoResume = isolateVerification !== true && !resumeBlend && resetScene !== true &&
           await discoverSavedScene();
         if (autoResume === null) return { status: 'unknown', reason: 'BLENDER_SCENE_PERSISTENCE_UNVERIFIED' };
