@@ -143,3 +143,26 @@ test('continuity experiment requires second-mission reuse and independent retest
   assert.equal(incompatible.status, 'failed');
   assert.equal(incompatible.incompatibleEnvironmentRejected, true);
 });
+
+test('recovery requires explicit ownership and a nonnegative budget', () => {
+  const state = { missionId: 'mission', remainingUsd: 1, evidenceDigest: sha('evidence') };
+  assert.equal(preserveRecoveryIntegrity({ before: state, after: state }).status, 'failed');
+  const negative = { ...state, projectId: 'project', remainingUsd: -1 };
+  assert.equal(preserveRecoveryIntegrity({ before: negative, after: negative }).status, 'failed');
+});
+
+test('Laboratory savings require a positive measured improvement and integer cache hits', async () => {
+  const independentVerification = { status: 'passed', independent: true };
+  const journal = new RunJournal({ runId: 'invalid-lab', missionId: 'mission', projectId: 'project' });
+  const skillEngine = createCognitiveSkillEngine({ journal, patternEngine: createPatternEngine({ journal }) });
+  await journal.append({ kind: 'tool', name: 'project_build', status: 'ok', input: {}, output: {} });
+  const receipt = journal.entries.at(-1);
+  for (const [coldMs, warmMs, cacheHits] of [[-1,-2,1],[10,-1,1],[10,10,1],[10,5,0.5],[10,5,Infinity],[null,5,1]]) {
+    const experience = { coldMs, warmMs, cacheHits, independentVerification, measuredBenefit: true };
+    assert.equal(laboratoryReuseBenefit(experience).eligible, false);
+    await assert.rejects(skillEngine.recordLaboratoryReuseExperience({
+      experience, sourceReceipts: [{ id: receipt.id, hash: receipt.hash }]
+    }), /LABORATORY_REUSE_BENEFIT_UNPROVEN/);
+  }
+  assert.equal(laboratoryReuseBenefit({ coldMs: 10, warmMs: 5, cacheHits: 1, independentVerification }).eligible, true);
+});

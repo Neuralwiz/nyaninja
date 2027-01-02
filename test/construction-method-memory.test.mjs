@@ -461,3 +461,62 @@ test('Method Memory keeps the swept-root lessons bound to the stored method', as
     environmentDigest
   }).reason, 'CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
 });
+
+test('future-dated method evidence or invalid observation clocks cannot authorize reuse', () => {
+  const now = Date.now();
+  const situation = measurement({ object: 'Tray', lostFeatures: ['lost_sharp_edges'] });
+  const make = storedAt => createConstructionMethodRecord({
+    methodId: 'local_refine_sampling', technique: 'local_refine', environmentDigest, storedAt,
+    verifiedCases: ['Cup', 'Shell'].map(object => ({
+      object, situation: measurement({ object, lostFeatures: ['lost_sharp_edges'] }),
+      quality: { preserved: true, coveragePercent: 100 }
+    }))
+  });
+  assert.equal(assessConstructionMethodReuse(make(now + 1000), { environmentDigest, now, situation }).reason, 'CONSTRUCTION_METHOD_STALE');
+  assert.equal(assessConstructionMethodReuse(make(now), { environmentDigest, now: NaN, situation }).reason, 'CONSTRUCTION_METHOD_STALE');
+  assert.equal(assessConstructionMethodReuse(make(now), { environmentDigest, now, situation }).reusable, true);
+});
+
+test('a configured vertex limit is not a measured vertex count', () => {
+  const defect = invokeReceipt({ object: 'Cup', resolution: 24, lostFeatures: ['lost_sharp_edges'], coveragePercent: 100, maxVertices: 6000 });
+  const repair = invokeReceipt({ object: 'Cup', resolution: 24, lostFeatures: [], coveragePercent: 100, vertices: 1440, maxVertices: 6000, op: 'refine_local' });
+  repair.output.operationResults[0].output.meshingElapsedMs = -10;
+  const [learned] = verifiedCasesFromReceipts([defect, repair]);
+  assert.equal(learned.situation.vertices, null);
+  assert.equal(learned.situation.maxVertices, 6000);
+  assert.equal(learned.situation.remainingVertices, null);
+  assert.equal(learned.cost.elapsedMs, null);
+});
+
+test('revocation survives a stale method library attempting to restore the previous record', async () => {
+  const data = new Map();
+  const storage = {
+    kv: {
+      get: key => structuredClone(data.get(key)),
+      put: (key, value) => data.set(key, structuredClone(value)),
+      delete: key => data.delete(key),
+      list: ({ prefix = '' } = {}) => [...data.entries()].filter(([key]) => key.startsWith(prefix))[Symbol.iterator]()
+    },
+    transactionSync: callback => callback()
+  };
+  const projectId = 'c'.repeat(32);
+  const store = createDurableObjectProjectMemoryStore({ storage });
+  const first = createConstructionMethodLibrary({ projectMemoryStore: store, projectId });
+  const stale = createConstructionMethodLibrary({ projectMemoryStore: store, projectId });
+  const record = createConstructionMethodRecord({
+    methodId: 'local_refine_sampling', technique: 'local_refine', environmentDigest,
+    verifiedCases: ['Cup', 'Shell'].map(object => ({
+      object, situation: measurement({ object, lostFeatures: ['lost_sharp_edges'] }),
+      quality: { preserved: true, coveragePercent: 100 }
+    }))
+  });
+  await first.remember(record);
+  await stale.hydrate();
+  await first.revoke(record.identity);
+  await assert.rejects(first.remember(record), /CONSTRUCTION_METHOD_REVOKED/);
+  await assert.rejects(stale.remember(record), /CONSTRUCTION_METHOD_REVOKED/);
+  const fresh = createConstructionMethodLibrary({ projectMemoryStore: store, projectId });
+  await fresh.hydrate();
+  assert.equal(fresh.list().length, 0);
+  assert.equal(fresh.assess(record.identity, { environmentDigest, situation: measurement({ object: 'Tray', lostFeatures: ['lost_sharp_edges'] }) }).reason, 'CONSTRUCTION_METHOD_REVOKED');
+});

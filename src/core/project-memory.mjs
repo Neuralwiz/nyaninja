@@ -306,7 +306,12 @@ export function createDurableObjectProjectMemoryStore({ storage, prefix = 'nyani
   };
   // The agent works on its own notes; what the owner said stays the owner's.
   const assertMayChange = (record, by) => { if (record.by === 'owner' && by !== 'owner') fail('PROJECT_MEMORY_OWNER_RECORD'); };
-  const methodOf = record => record?.metadata?.schema === 'nyaninja/algorithm-method/v1' ? record.metadata.method?.identity ?? null : null;
+  const methodOf = record => {
+    const schema = record?.metadata?.schema;
+    const identity = record?.metadata?.method?.identity;
+    return ['nyaninja/algorithm-method/v1', 'nyaninja/construction-method/v1'].includes(schema) &&
+      typeof identity === 'string' ? schema + ':' + identity : null;
+  };
   // Revocation must outlive its own row, so the stored method row carries it too.
   const revokeStoredMethod = (projectId, identity) => {
     for (const record of all(projectId)) {
@@ -347,7 +352,8 @@ export function createDurableObjectProjectMemoryStore({ storage, prefix = 'nyani
         const records = all(projectId);
         if (methodIdentity && machineMetadata.lifecycle === 'stored' &&
             records.some(record => methodOf(record) === methodIdentity && record.metadata.lifecycle === 'revoked')) {
-          fail('PROJECT_MEMORY_ALGORITHM_METHOD_REVOKED');
+          fail(machineMetadata.schema === 'nyaninja/construction-method/v1'
+            ? 'PROJECT_MEMORY_CONSTRUCTION_METHOD_REVOKED' : 'PROJECT_MEMORY_ALGORITHM_METHOD_REVOKED');
         }
         let replaced = null;
         if (supersedes !== null) {
