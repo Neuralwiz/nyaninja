@@ -15,7 +15,7 @@ const { NyaNinjaExecutionAgent } = await import('../src/runner/nyaninja-executio
 const usable = process.platform !== 'win32' && spawnSync('python3', ['--version']).status === 0 && spawnSync('timeout', ['--version']).status === 0;
 const npmUsable = usable && spawnSync('npm', ['--version']).status === 0;
 
-function localComputer() {
+function localComputer({ forceSessionFork = false } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'nyaninja-computer-'));
   const workspace = path.join(root, 'workspace');
   mkdirSync(workspace, { recursive: true });
@@ -30,7 +30,7 @@ function localComputer() {
     async exec(argv, { cwd, stdin } = {}) {
       const mappedArgv = argv.map(arg => typeof arg === 'string' ? arg.replaceAll('/workspace', workspace) : arg);
       const mappedCwd = !cwd || cwd === '/workspace' ? workspace : cwd.startsWith('/workspace/') ? workspace + cwd.slice('/workspace'.length) : cwd;
-      const child = spawn(mappedArgv[0], mappedArgv.slice(1), { cwd: mappedCwd, env });
+      const child = spawn(mappedArgv[0], mappedArgv.slice(1), { cwd: mappedCwd, env, detached: forceSessionFork && mappedArgv[0] === 'setsid' });
       if (stdin) {
         const reader = stdin.getReader();
         const chunks = [];
@@ -453,7 +453,7 @@ test('configured execution profile is passed to snapshot restore without discard
 
 
 test('delegated terminal preserves nonzero process status and timeout across session saves', { skip: !usable }, async t => {
-  const { agent, root } = localComputer();
+  const { agent, root } = localComputer({ forceSessionFork: true });
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const [command, expected, timeoutSeconds] of [
     ['true', 0, 10],
