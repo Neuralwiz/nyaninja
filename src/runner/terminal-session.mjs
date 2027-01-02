@@ -82,6 +82,20 @@ def alive(meta):
                 and int(fields[2]) == meta.get('pgid', pid)
                 and int(fields[3]) == meta.get('sid', pid))
     except Exception: return False
+def group_members(meta):
+    members = []
+    pgid, sid = meta.get('pgid'), meta.get('sid')
+    if not isinstance(pgid, int) or not isinstance(sid, int) or pgid < 1 or sid < 1:
+        return None
+    for entry in os.listdir('/proc'):
+        if not entry.isdigit(): continue
+        try:
+            with open('/proc/' + entry + '/stat') as f: fields = f.read().rsplit(')', 1)[1].strip().split()
+            if int(fields[2]) == pgid and int(fields[3]) == sid:
+                members.append({'pid': int(entry), 'startTicks': fields[19], 'state': fields[0], 'active': fields[0] not in ('Z', 'X', 'x')})
+        except (FileNotFoundError, ProcessLookupError): continue
+        except (OSError, ValueError, IndexError): return None
+    return members
 def exit_code(i):
     try:
         with open(path(i, '.exit')) as f: return int(f.read().strip())
@@ -117,6 +131,9 @@ def describe(i):
     state = 'running' if running else ('stopped' if meta.get('stoppedAt') else ('exited' if code is not None else 'lost'))
     out = {'jobId': i, 'name': meta.get('name'), 'command': meta['command'][:300], 'state': state, 'exitCode': code,
            'startedAt': meta['startedAt'], 'runtimeSeconds': round(((meta.get('stoppedAt') or time.time() * 1000) - meta['startedAt']) / 1000) if running or meta.get('stoppedAt') else None}
+    members = group_members(meta)
+    out['groupObservation'] = 'unknown' if members is None else 'observed'
+    out['activeGroupMembers'] = None if members is None else sum(1 for member in members if member['active'])
     if meta.get('port'):
         addresses = listening(meta['port'])
         out['port'] = meta['port']
