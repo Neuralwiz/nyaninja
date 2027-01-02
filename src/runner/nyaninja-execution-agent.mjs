@@ -1,3 +1,4 @@
+import { buildDelegatedObservation } from '../adapters/browser/delegated-observation.mjs';
 import { createCapacityReader } from './computer-capacity-read.mjs';
 import { buildSecretScrubList, scrubSecretValues } from "../core/secret-redaction.mjs";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -1863,6 +1864,13 @@ export class NyaNinjaExecutionAgent extends Agent {
     }
     await settleScope(payload);
     return result;
+  }
+
+  // Internal typed observation entrypoint; the existing scoped executor owns
+  // Mission fencing, tab isolation, serialization and recovery.
+  executeDelegatedBrowserObservation({ observation, missionFence } = {}) {
+    const code = buildDelegatedObservation(observation);
+    return this.executeBrowserScoped({ code, missionFence });
   }
 
   executeBrowserScoped({ code, missionFence } = {}) {
