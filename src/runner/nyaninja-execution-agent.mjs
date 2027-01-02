@@ -510,31 +510,42 @@ export class NyaNinjaExecutionAgent extends Agent {
     });
     if (validated.timeoutSeconds > 120) throw new Error("TERMINAL_TIMEOUT_INVALID");
     if (validated.command.length > 8000) throw new Error("TERMINAL_COMMAND_INVALID");
-    const container = await this.ensureContainer();
-    const explicitCwd = validated.cwd === "/workspace" ? "" : validated.cwd;
-    const process = await container.exec([
-      "setsid", "timeout", "--signal=TERM", "--kill-after=5", String(validated.timeoutSeconds),
-      "bash", "-lc", TERMINAL_SESSION_WRAPPER, "nyaninja", validated.command, explicitCwd
-    ], { cwd: validated.cwd });
-    const [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
-      readHeadTail(process.stdout, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
-      readHeadTail(process.stderr, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
-      process.exitCode
-    ]);
-    let sessionCwd = null;
-    try {
-      const probe = await container.exec(["bash", "-c", 'cat "${NYANINJA_STATE:-/root/.nyaninja}/session/cwd"'], { cwd: "/workspace" });
-      const out = await probe.output();
-      if (out.exitCode === 0) sessionCwd = decoder.decode(out.stdout).trim().slice(0, 240) || null;
-    } catch {}
-    try { this.ensureSnapshotScheduler().markDirty(); } catch {}
-    return {
-      exitCode,
-      stdout: { text: redactTerminalOutput(terminalText(stdoutCaptured)), truncated: stdoutCaptured.truncated === true },
-      stderr: { text: redactTerminalOutput(terminalText(stderrCaptured)), truncated: stderrCaptured.truncated === true },
-      sessionCwd,
-      workspacePersistent: true
-    };
+    const execution = this.terminalQueue.then(async () => {
+      const container = await this.ensureContainer();
+      const explicitCwd = validated.cwd === "/workspace" ? "" : validated.cwd;
+      const process = await container.exec([
+        "setsid", "timeout", "--signal=TERM", "--kill-after=5", String(validated.timeoutSeconds),
+        "bash", "-lc", TERMINAL_SESSION_WRAPPER, "nyaninja", validated.command, explicitCwd
+      ], { cwd: validated.cwd });
+      const [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
+        readHeadTail(process.stdout, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
+        readHeadTail(process.stderr, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
+        process.exitCode
+      ]);
+      let sessionCwd = null;
+      try {
+        const probe = await container.exec(["bash", "-c", 'cat "${NYANINJA_STATE:-/root/.nyaninja}/session/cwd"'], { cwd: "/workspace" });
+        const out = await probe.output();
+        if (out.exitCode === 0) sessionCwd = decoder.decode(out.stdout).trim().slice(0, 240) || null;
+      } catch {}
+      let workspacePersistence = "snapshot_failed";
+      try {
+        const result = await this.ensureSnapshotScheduler().afterMutation();
+        workspacePersistence = result.workspacePersistence ?? "unknown";
+      } catch {
+        // A command may have succeeded even when persistence failed. Never replay it here.
+      }
+      return {
+        exitCode,
+        stdout: { text: redactTerminalOutput(terminalText(stdoutCaptured)), truncated: stdoutCaptured.truncated === true },
+        stderr: { text: redactTerminalOutput(terminalText(stderrCaptured)), truncated: stderrCaptured.truncated === true },
+        sessionCwd,
+        workspacePersistence,
+        workspacePersistent: workspacePersistence === "durable"
+      };
+    });
+    this.terminalQueue = execution.catch(() => undefined);
+    return execution;
   }
 
   /** Live resource view used by Mission scheduling; measurements come from this project's Linux cgroup. */

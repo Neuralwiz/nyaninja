@@ -108,3 +108,25 @@ test('max dirty age forces a snapshot even inside the debounce window', async ()
   assert.equal((await scheduler.afterMutation()).workspacePersistence, 'durable');
   assert.equal(snapshots, 2);
 });
+
+test('superseded waitUntil promises settle and an invalid snapshot never overwrites a good one', async () => {
+  const waits = [], persisted = [];
+  let id = 'good';
+  const scheduler = createContainerSnapshotScheduler({
+    takeSnapshot: async () => ({ id }),
+    persistSnapshot: async snapshot => persisted.push(snapshot.id),
+    waitUntil: promise => waits.push(promise),
+    schedule: fn => fn, cancel: () => {}
+  });
+  await scheduler.afterMutation();
+  await scheduler.afterMutation();
+  await scheduler.afterMutation();
+  assert.equal((await waits[0]).status, 'superseded');
+  id = '';
+  assert.equal((await scheduler.flushIfDirty()).status, 'snapshot_failed');
+  assert.equal((await waits[1]).status, 'superseded');
+  assert.deepEqual(persisted, ['good']);
+  id = 'retry';
+  assert.equal((await scheduler.afterMutation()).status, 'durable');
+  assert.deepEqual(persisted, ['good', 'retry']);
+});

@@ -392,3 +392,29 @@ for (const binaryFirst of [true, false]) {
     }
   });
 }
+
+test('delegated terminal serializes with Mission commands and reports only confirmed snapshots', { skip: !usable }, async t => {
+  const { agent, root, rows } = localComputer();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const gate = Promise.withResolvers();
+  agent.terminalQueue = gate.promise;
+  let starts = 0;
+  const ensure = agent.ensureContainer.bind(agent);
+  agent.ensureContainer = async () => { starts++; return ensure(); };
+  const pending = agent.executeDelegatedTerminal({ command: 'printf first > saved.txt' });
+  await Promise.resolve();
+  const earlyStarts = starts;
+  gate.resolve();
+  const failed = await pending;
+  assert.equal(earlyStarts, 0);
+  assert.equal(failed.exitCode, 0);
+  assert.equal(failed.workspacePersistent, false);
+  assert.equal(failed.workspacePersistence, 'snapshot_failed');
+  assert.equal(agent.ensureSnapshotScheduler().isDirty(), true);
+  agent.ctx.container.snapshotContainer = async () => ({ id: 'snapshot-retry' });
+  const retried = await agent.executeDelegatedTerminal({ command: 'cat saved.txt' });
+  assert.equal(retried.stdout.text, 'first');
+  assert.equal(retried.workspacePersistent, true);
+  assert.equal(rows.get('nyaninja:terminal:snapshot:v1').id, 'snapshot-retry');
+  assert.equal(starts, 2);
+});
