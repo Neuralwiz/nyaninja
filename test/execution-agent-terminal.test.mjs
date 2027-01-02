@@ -450,3 +450,22 @@ test('configured execution profile is passed to snapshot restore without discard
   await assert.rejects(agent.ensureContainer(), /NYANINJA_EXECUTION_INSTANCE_INVALID/);
   assert.equal(attempts.length, 1);
 });
+
+
+test('delegated terminal preserves nonzero process status and timeout across session saves', { skip: !usable }, async t => {
+  const { agent, root } = localComputer();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const [command, expected, timeoutSeconds] of [
+    ['true', 0, 10],
+    ['false', 1, 10],
+    ['export NN_EXIT_PROBE=retained; exit 7', 7, 10],
+    ["sh -c 'exit 13'", 13, 10],
+    ['sleep 5', 124, 1]
+  ]) {
+    const result = await agent.executeDelegatedTerminal({ command, timeoutSeconds });
+    assert.equal(result.exitCode, expected, command);
+  }
+  const read = await agent.executeDelegatedTerminal({ command: 'printf %s "$NN_EXIT_PROBE"' });
+  assert.equal(read.exitCode, 0);
+  assert.equal(read.stdout.text, 'retained');
+});
